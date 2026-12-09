@@ -39,7 +39,7 @@ jobs:
             browser-output/
             browser-server.log
           if-no-files-found: ignore
-      - name: Probe public RBI source
+      - name: Probe public primary sources
         continue-on-error: true
         run: python tests/public_source_check.py
       - run: docker build -t clarivest-test .
