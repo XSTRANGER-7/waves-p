@@ -39,8 +39,8 @@ async function api(path, data) {
   } catch {
     throw Error('Clarivest is unreachable. Check your connection and try again.');
   }
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload) {
+  const payload = await response.json().catch(() => undefined);
+  if (!response.ok || payload === undefined) {
     throw Error(payload && typeof payload.detail === 'string'
       ? payload.detail
       : response.status === 422 ? 'Check the submitted values.'
