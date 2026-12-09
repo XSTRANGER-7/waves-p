@@ -2,6 +2,7 @@ import os, math, re
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 import httpx
+from .evidence import filing_matches
 
 UNIVERSE = {'RELIANCE':'Energy','TCS':'IT','INFY':'IT','HDFCBANK':'Financials','ICICIBANK':'Financials','SBIN':'Financials','ITC':'Consumer','HINDUNILVR':'Consumer','LT':'Industrials','BHARTIARTL':'Telecom','MARUTI':'Auto','SUNPHARMA':'Healthcare'}
 BENCHMARK='NIFTY50'
@@ -11,8 +12,10 @@ def utcnow(): return datetime.now(timezone.utc).isoformat()
 def safe_url(s):
     try:
         u=urlparse(s)
-        return u.scheme=='https' and bool(u.hostname) and not u.username and not u.password
-    except Exception: return False
+        return (isinstance(s, str) and len(s) <= 2048 and u.scheme == 'https'
+                and bool(u.hostname) and not u.username and not u.password
+                and u.port in (None, 443) and not any(ch.isspace() or ch in chr(92) for ch in s))
+    except (ValueError, TypeError, AttributeError): return False
 
 def normalize_bars(items):
     out={}
@@ -21,7 +24,7 @@ def normalize_bars(items):
             date=str(item['date'])[:10]; datetime.strptime(date,'%Y-%m-%d')
             close=float(item['close'])
             if math.isfinite(close) and close>0: out[date]=close
-        except (ValueError,TypeError,KeyError): continue
+        except (ValueError,TypeError,KeyError,OverflowError): continue
     return [{'date':k,'close':v} for k,v in sorted(out.items())]
 
 class Provider:
@@ -30,9 +33,11 @@ class Provider:
         self.permission=os.getenv('MARKET_DATA_PERMISSION','')
     def gateway(self,path,params):
         base=os.getenv('MARKET_GATEWAY_URL','').rstrip('/')
-        if not safe_url(base) or self.permission!='licensed': raise DataUnavailable('A licensed HTTPS gateway must be configured.')
+        if not safe_url(base) or self.permission!='licensed' or not os.getenv('MARKET_GATEWAY_TOKEN'): raise DataUnavailable('A licensed HTTPS gateway must be configured.')
         try:
-            r=httpx.get(base+path,params=params,headers={'Authorization':'Bearer '+os.getenv('MARKET_GATEWAY_TOKEN','')},timeout=15,follow_redirects=False);r.raise_for_status();return r.json()
+            r=httpx.get(base+path,params=params,headers={'Authorization':'Bearer '+os.getenv('MARKET_GATEWAY_TOKEN','')},timeout=15,follow_redirects=False);r.raise_for_status(); payload = r.json()
+            if not isinstance(payload, dict): raise ValueError('Expected an object')
+            return payload
         except (httpx.HTTPError,ValueError): raise DataUnavailable('Licensed market gateway unavailable.')
     def history(self,symbol):
         if symbol not in UNIVERSE and symbol!=BENCHMARK: raise DataUnavailable('Unsupported symbol')
@@ -73,13 +78,29 @@ class Provider:
             try: raw=self.gateway('/evidence',{'symbol':symbol})
             except DataUnavailable: return [], 'Evidence provider unavailable'
             records=[]
-            for x in raw.get('items',[])[:40]:
-                if not isinstance(x,dict) or not safe_url(x.get('url','')) or not x.get('passage') or not x.get('published_at'): continue
-                try: datetime.fromisoformat(str(x['published_at']).replace('Z','+00:00'))
-                except ValueError: continue
-                if x.get('type') not in ('filing','news','sentiment','official'): continue
-                records.append({k:str(x.get(k,''))[:(4000 if k=='passage' else 500) ] for k in ('url','title','passage','published_at','type','publisher','locator')})
-            return records,'Licensed gateway; publisher and passages require provenance review'
+            items = raw.get('items', [])
+            if not isinstance(items, list):
+                return [], 'Invalid evidence payload'
+            checks = 0
+            for x in items[:20]:
+                if not isinstance(x, dict) or not safe_url(x.get('url', '')) or not isinstance(x.get('passage'), str):
+                    continue
+                try:
+                    published = datetime.fromisoformat(str(x['published_at']).replace('Z', '+00:00'))
+                    if published.date() > datetime.now(timezone.utc).date():
+                        continue
+                except (ValueError, KeyError):
+                    continue
+                if x.get('type') not in ('filing', 'news', 'sentiment', 'official'):
+                    continue
+                record = {k: str(x.get(k, ''))[:(4000 if k == 'passage' else 2048)]
+                          for k in ('url', 'title', 'passage', 'published_at', 'type', 'publisher', 'locator')}
+                record['source_checked'] = False
+                if record['type'] in ('filing', 'official') and checks < 3:
+                    checks += 1
+                    record.update(filing_matches(record) or {})
+                records.append(record)
+            return records, 'Licensed gateway. Primary-source checks are shown on each citation.'
         if self.mode=='yahoo' and self.permission=='private':
             try:
                 import yfinance as yf

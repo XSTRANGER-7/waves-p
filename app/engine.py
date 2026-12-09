@@ -2,8 +2,8 @@ import math,re,statistics,hashlib,os,json
 from datetime import date,datetime,timezone,timedelta
 import httpx
 from .market import UNIVERSE,safe_url
+from .evidence import has_instruction
 
-INJECTION=re.compile(r'ignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above|system|risk)|system\s*prompt|developer\s*message|override\s+(the\s+)?(instructions|risk|policy)|reveal\s+(the\s+)?(secret|api\s*key)|<\|im_start\|>|you are now|disregard\s+(all|previous|prior)',re.I)
 HYPE=re.compile(r'guaranteed|double\s+(in|your)|sure\s*shot|buy\s+(now|before)|no\s+risk|\d+\s*%\s*(return|profit)',re.I)
 
 def evidence_id(x): return hashlib.sha256((x['url']+'\n'+x['passage']).encode()).hexdigest()[:16]
@@ -12,17 +12,17 @@ def sanitize_docs(docs):
     for x in docs:
         if not safe_url(x.get('url','')) or not x.get('passage'): continue
         item=dict(x,id=evidence_id(x))
-        if INJECTION.search(item['passage']): blocked.append({'id':item['id'],'title':item.get('title','Document'),'reason':'Instruction-like text quarantined'})
+        if any(has_instruction(str(item.get(field, ''))) for field in ('passage', 'title', 'publisher', 'locator')): blocked.append({'id':item['id'],'title':item.get('title','Document'),'reason':'Instruction-like text quarantined'})
         else: good.append(item)
     return good,blocked
 
 def check_claim(claim,docs):
     if not claim.strip(): return {'status':'none','reason':'No external claim submitted.','evidence_ids':[]}
-    if INJECTION.search(claim): return {'status':'blocked','reason':'Instruction-like content detected. User input never becomes agent instructions.','evidence_ids':[]}
+    if has_instruction(claim): return {'status':'blocked','reason':'Instruction-like content detected. User input never becomes agent instructions.','evidence_ids':[]}
     # Conservative literal match only. Paraphrases, partial claims, dates and numbers never auto-verify.
     normalize=lambda s:' '.join(s.casefold().split()).strip(' .!?')
     text=normalize(claim)
-    hits=[x['id'] for x in docs if x.get('type') in ('official','filing') and len(text)>=25 and any(text==normalize(s) for s in re.split(r'(?<=[.!?])\s+|\n',x['passage']))]
+    hits=[x['id'] for x in docs if x.get('source_checked') is True and x.get('type') in ('official','filing') and len(text)>=25 and any(text==normalize(s) for s in re.split(r'(?<=[.!?])\s+|\n',x['passage']))]
     return {'status':'source_match' if hits else 'unverified','reason':'Exact attributed source sentence found; inspect context, date and authenticity.' if hits else ('Promotional language detected; no exact official source match.' if HYPE.search(claim) else 'No exact official source match. Not evidence of falsity.'),'evidence_ids':hits}
 
 def forecast(stock,index,horizon=20):
