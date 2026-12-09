@@ -1,3 +1,6 @@
+import json
+from datetime import date, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -51,3 +54,54 @@ def test_post_guard(account_client):
     assert account_client.post("/api/logout", json={}, headers={"Origin": "https://example.org"}).status_code == 403
     assert account_client.post("/api/logout", json={"data": "a" * 100000}).status_code == 413
 
+
+
+def test_forecast_resolves_on_twentieth_session_and_scores_once(account_client, monkeypatch):
+    from app import main
+
+    client = account_client
+    client.post("/api/account/register", json={"username": "quant", "password": "fixture-only-password"})
+    start = date.today() - timedelta(days=30)
+    sessions = [(start + timedelta(days=index)).isoformat() for index in range(21)]
+    class History:
+        def history(self, symbol):
+            growth = 2 if symbol == "TCS" else 1
+            return {"bars": [{"date": session, "close": 100 + growth * index}
+                             for index, session in enumerate(sessions)]}
+
+    monkeypatch.setattr(main, "Provider", History)
+    with main.db() as connection:
+        owner = "account:" + connection.execute("SELECT id FROM users WHERE username='quant'").fetchone()["id"]
+        issued = {"as_of": sessions[0], "horizon_sessions": 20, "stock_start": 100,
+                  "index_start": 100, "probability": .7}
+        connection.execute("INSERT INTO forecasts VALUES (?,?,?,?,?,NULL)",
+                           ("historical-issue", owner, "TCS", sessions[0] + "T16:00:00+00:00", json.dumps(issued)))
+    assert client.post("/api/forecasts/evaluate", json={}).json() == {"evaluated": 1}
+    result = client.get("/api/forecasts").json()[0]
+    assert result["probability"] == .7
+    assert result["outcome"]["date"] == sessions[-1]
+    assert result["outcome"]["outperformed"] and result["outcome"]["brier"] == .09
+    assert client.post("/api/forecasts/evaluate", json={}).json() == {"evaluated": 0}
+
+
+def test_marked_portfolio_routes_persist_under_account(account_client, monkeypatch):
+    from app import main
+
+    class History:
+        def history(self, symbol):
+            return {"source_url": "https://example.org/prices",
+                    "bars": [{"date": "2026-01-01", "close": 125.0}]}
+
+    monkeypatch.setattr(main, "Provider", History)
+    client = account_client
+    client.post("/api/account/register", json={"username": "paper", "password": "fixture-only-password"})
+    assert client.post("/api/paper/mark", json={}).json() is None
+    response = client.post("/api/paper/rebalance", json={"initial_capital": 100000,
+                           "positions": [{"symbol": "TCS", "weight": .1}]})
+    assert response.status_code == 200 and response.json()["book"]["version"] == 1
+    mark = client.post("/api/paper/mark", json={}).json()
+    assert mark["nav"] == 100000 and mark["positions"][0]["amount"] == 10000
+    response = client.post("/api/paper/rebalance", json={"initial_capital": 100,
+                           "positions": [{"symbol": "TCS", "weight": .2}]})
+    assert response.status_code == 200 and response.json()["book"] is None
+    assert client.post("/api/paper/mark", json={}).json()["version"] == 1
