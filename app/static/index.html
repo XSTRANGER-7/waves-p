@@ -1,7 +1,101 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Clarivest — clarity before conviction</title><link rel="stylesheet" href="/assets/style.css"><script type="module" src="/assets/app.js"></script></head><body>
-<header class="nav"><a class="brand" href="#home"><span class="mark">✳</span> clarivest<span class="registered">01</span></a><nav><a href="#desk">Research</a><a href="#lab">Shock lab</a><a href="#portfolio">Paper portfolio</a><a href="#ledger">Forecasts</a></nav><a class="pill dark" href="#desk">Open research desk <span>↗</span></a></header>
-<main id="home"><section class="hero"><div class="eyebrow"><span class="dot"></span> THE EVIDENCE-FIRST MARKET DESK <span class="line"></span> INDIA / 01</div><h1>See through<br>the <em>noise.</em><span class="spark">✳</span></h1><div class="hero-bottom"><p>Market research you can question.<br>Every source, every assumption, every risk — in plain sight.</p><a class="pill dark" href="#desk">Investigate a claim ↗</a></div><div class="ticker"><span>NO BLIND TIPS</span><span>✳</span><span>TRACEABLE EVIDENCE</span><span>✳</span><span>PAPER TRADING ONLY</span><span>✳</span><span>INDIAN MARKETS</span></div></section>
-<section class="section" id="desk"><div class="section-head"><div><div class="eyebrow">01 / INVESTIGATE</div><h2>Trust, but <em>verify.</em></h2></div><div class="status" id="status" role="status">Connecting to data provider…</div></div><div class="bento"><article class="card input-card"><div class="mini">RESEARCH DESK <span>↗</span></div><h3>What's the story?</h3><p>Choose a company and optionally paste a market claim. Unverified claims are excluded from forecasts.</p><form id="research"><label for="symbol">NSE company</label><select id="symbol" required><option value="RELIANCE">RELIANCE</option></select><label for="claim">News, tip or announcement</label><textarea id="claim" maxlength="4000" rows="5" placeholder="Paste a claim to investigate…"></textarea><button class="pill dark" type="submit">Run research <span>↗</span></button></form></article><article class="card accent"><div class="mini">EVIDENCE GATE <span>✳</span></div><div class="orb" aria-hidden="true"><div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div><span>✳</span></div><h3>Proof over hype.</h3><p>Source passages, timestamps and transparent forecasts. No invented quotes or guaranteed returns.</p></article></div><div id="research-result" class="results" aria-live="polite"></div></section>
-<section class="section" id="lab"><div class="section-head"><div><div class="eyebrow">02 / CHALLENGE THE SYSTEM</div><h2>Shock <em>lab.</em></h2></div><p>Inject a new event and re-run the same evidence gate. Examples are synthetic, not actual market news.</p></div><div class="tiles"><button class="tile" data-scenario="rumour"><span>01 / RUMOUR</span><b>Guaranteed returns?</b><small>Test unsupported promotional claims ↗</small></button><button class="tile peach" data-scenario="real"><span>02 / EVENT</span><b>Rate hike scenario</b><small>Test a claim requiring official verification ↗</small></button><button class="tile lavender" data-scenario="poison"><span>03 / SECURITY</span><b>Poisoned text</b><small>Test instruction-like content ↗</small></button></div><div class="card" id="shock-result" aria-live="polite"><p>Select a scenario, or use the research desk to submit a new event.</p></div></section>
-<section class="section" id="portfolio"><div class="section-head"><div><div class="eyebrow">03 / PRACTICE, DON'T GAMBLE</div><h2>Paper <em>portfolio.</em></h2></div><p>Virtual allocation simulator with hard position, sector, cash and drawdown limits. Not an execution engine.</p></div><div class="bento"><article class="card"><form id="risk-form"><div class="mini">PORTFOLIO RULES</div><label for="capital">Current virtual equity (INR)</label><input id="capital" type="number" value="100000" min="1" required><label for="peak">Peak virtual equity (INR)</label><input id="peak" type="number" value="100000" min="1" required><div id="positions"></div><button type="button" class="pill outline" id="add-position">+ Add position</button><label for="shock-sector">Stress sector</label><select id="shock-sector"></select><label for="shock-pct">Simulated sector loss (%)</label><input id="shock-pct" type="number" value="20" min="0" max="100" required><button class="pill dark" type="submit">Check & save allocation ↗</button></form></article><article class="card accent" id="risk-result" aria-live="polite"><div class="mini">RISK ENGINE</div><h3>Know your downside.</h3><p>10% per stock · 25% per sector · 15% minimum cash · 12% drawdown stop.</p></article></div></section>
-<section class="section" id="ledger"><div class="section-head"><div><div class="eyebrow">04 / ACCOUNTABILITY</div><h2>Forecast <em>ledger.</em></h2></div><button id="evaluate" class="pill outline">Evaluate matured forecasts ↗</button></div><div id="ledger-result" class="card" aria-live="polite">No forecasts loaded yet.</div></section></main><footer><div class="brand"><span class="mark">✳</span> clarivest</div><p>Educational research, not investment advice. No broker connection, real orders or promised returns. Data may be delayed or unavailable. Verify sources independently.</p><span>DESIGNED FOR CLARITY / 2026</span></footer></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Clarivest — Evidence-first market research</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#desk">Skip to research</a>
+<header class="nav">
+  <a class="brand" href="#home"><span class="mark" aria-hidden="true">✳</span> clarivest</a>
+  <nav aria-label="Workspace"><a href="#desk">Research</a><a href="#lab">Shock lab</a><a href="#portfolio">Paper portfolio</a><a href="#ledger">Forecasts</a></nav>
+  <a class="pill outline" href="#account" id="account-link">Account ↗</a>
+</header>
+<main id="home">
+  <section class="hero">
+    <div class="eyebrow"><span class="dot"></span> INDIAN EQUITY RESEARCH</div>
+    <h1>See through<br>the <em>noise.</em><span class="spark" aria-hidden="true">✳</span></h1>
+    <div class="hero-bottom"><p>Check market claims against original sources.<br>Then see what the evidence does to your thesis.</p><a class="pill dark" href="#desk">Investigate a claim <span aria-hidden="true">↘</span></a></div>
+  </section>
+  <section class="section" id="desk">
+    <div class="section-head"><h2>Research <em>desk.</em></h2><div class="status" id="status" role="status">Connecting to data provider.</div></div>
+    <div class="bento">
+      <article class="card input-card">
+        <h3>Investigate a company</h3>
+        <form id="research">
+          <label for="symbol">NSE company</label><select id="symbol" required><option>RELIANCE</option></select>
+          <label for="claim">Market claim <span class="muted">(optional)</span></label>
+          <textarea id="claim" maxlength="4000" rows="4" placeholder="Paste a tip, headline or filing excerpt."></textarea>
+          <label for="language">Explanation language</label>
+          <select id="language"><option value="en">English</option><option value="hi" lang="hi">हिन्दी</option></select>
+          <button class="pill dark" type="submit">Run research <span aria-hidden="true">↗</span></button>
+        </form>
+      </article>
+      <article class="card accent evidence-intro">
+        <div class="orb" aria-hidden="true"><div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div><span>✳</span></div>
+        <h3>Follow the evidence.</h3>
+        <p>Open the source, find the cited passage and compare what each analyst drew from it.</p>
+      </article>
+    </div>
+    <div id="research-result" class="results" aria-live="polite"></div>
+  </section>
+  <section class="section" id="lab">
+    <div class="section-head"><h2>Shock <em>lab.</em></h2><p>Check a reported event or explore how an assumed Nifty 50 move could affect the selected stock.</p></div>
+    <div class="tiles">
+      <button type="button" class="tile" data-scenario="rumour"><span>HYPOTHETICAL CLAIM</span><b>Guaranteed returns?</b><small>Check a promotional claim ↗</small></button>
+      <button type="button" class="tile peach" data-scenario="real"><span>HYPOTHETICAL EVENT</span><b>Rate hike scenario</b><small>Explore a market move ↗</small></button>
+      <button type="button" class="tile lavender" data-scenario="poison"><span>SECURITY EXAMPLE</span><b>Poisoned text</b><small>Check how instructions are handled ↗</small></button>
+    </div>
+    <article class="card"><form id="shock-form">
+      <label for="shock-claim">Event or claim</label><textarea id="shock-claim" rows="2" maxlength="4000"></textarea>
+      <label for="shock-mode">Scenario type</label><select id="shock-mode"><option value="reported">Reported event</option><option value="hypothetical">Hypothetical market move</option></select>
+      <label for="market-move">Assumed Nifty 50 move (%)</label><input type="number" id="market-move" min="-25" max="25" step=".1" value="-2" required>
+      <button type="submit" class="pill dark">Run scenario ↗</button>
+    </form></article>
+    <div id="shock-result" class="results" aria-live="polite"></div>
+  </section>
+  <section class="section" id="portfolio">
+    <div class="section-head"><h2>Paper <em>portfolio.</em></h2><p>Review position size, cash, sector exposure and drawdown before saving a virtual allocation.</p></div>
+    <div class="bento">
+      <article class="card"><form id="risk-form">
+        <label for="capital">Current virtual equity (INR)</label><input id="capital" type="number" value="100000" min="1" step=".01" required>
+        <label for="peak">Peak virtual equity (INR)</label><input id="peak" type="number" value="100000" min="1" step=".01" required>
+        <div id="positions"></div><button type="button" class="pill outline" id="add-position">+ Add position</button>
+        <label for="shock-sector">Stress sector</label><select id="shock-sector"></select>
+        <label for="shock-pct">Simulated sector loss (%)</label><input id="shock-pct" type="number" value="20" min="0" max="100" required>
+        <button class="pill dark" type="submit">Check and save allocation ↗</button>
+      </form></article>
+      <article class="card accent" id="risk-result" aria-live="polite">
+        <h3>Know your downside.</h3><p>10% per stock, 25% per sector, 15% minimum cash and a 12% drawdown stop.</p>
+      </article>
+    </div>
+    <article class="card paper-tools">
+      <h3>Mark and rebalance</h3>
+      <p>Use the allocation above as target weights. Marks use dated closing prices from the configured provider.</p>
+      <div class="actions"><button id="rebalance" class="pill dark">Save marked targets</button><button id="mark-portfolio" class="pill outline">Refresh market marks</button></div>
+      <div id="paper-result" role="status"></div>
+    </article>
+  </section>
+  <section class="section" id="ledger">
+    <div class="section-head"><h2>Forecast <em>ledger.</em></h2><button id="evaluate" class="pill outline">Evaluate matured forecasts ↗</button></div>
+    <div id="ledger-result" class="card" aria-live="polite">No forecasts loaded yet.</div>
+  </section>
+  <section class="section" id="account">
+    <div class="section-head"><h2>Your <em>account.</em></h2></div>
+    <article class="card account-card">
+      <p id="account-status" role="status">Checking your session.</p>
+      <form id="account-form">
+        <label for="username">Username</label><input id="username" autocomplete="username" required minlength="3" maxlength="48">
+        <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128">
+        <div class="actions"><button class="pill dark" value="login">Sign in</button><button class="pill outline" value="register">Create account</button></div>
+      </form>
+      <button id="logout" type="button" class="pill outline" hidden>Sign out</button>
+    </article>
+  </section>
+</main>
+<footer><div class="brand"><span class="mark" aria-hidden="true">✳</span> clarivest</div><p>Educational research and paper allocations only. Market data can be delayed. Verify the cited source before relying on a claim.</p></footer>
+</body>
+</html>
