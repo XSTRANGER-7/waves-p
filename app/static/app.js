@@ -104,7 +104,8 @@ function renderResearch(result, target) {
       append(estimate, make('div', pct(forecast.probability), 'metric'),
         paragraph('Estimated probability of outperforming Nifty 50'),
         paragraph('Holdout Brier ' + forecast.holdout_brier + ' · baseline ' + forecast.baseline_brier),
-        paragraph(forecast.method, 'muted'));
+        paragraph(forecast.method, 'muted'), source(forecast.stock_source, 'Stock closes ↗'),
+        source(forecast.benchmark_source, 'Nifty 50 closes ↗'));
       for (const row of forecast.reliability) {
         estimate.append(paragraph(row.count + ' holdout windows · estimated ' +
           pct(row.mean_probability) + ' · observed ' + pct(row.observed_frequency), 'muted'));

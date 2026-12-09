@@ -11,9 +11,23 @@ from .market import Provider,UNIVERSE,DataUnavailable
 from .engine import research,risk
 from . import accounts, paper
 from .shock import scenario
-from contextlib import closing, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 load_dotenv()
-app=FastAPI(title='Clarivest',version='0.1.0')
+@asynccontextmanager
+async def lifespan(application):
+    if os.getenv('PUBLIC_MODE', '').lower() == 'true':
+        required = {'REQUIRE_ACCOUNT': 'true', 'COOKIE_SECURE': 'true',
+                    'MARKET_PROVIDER': 'gateway', 'MARKET_DATA_PERMISSION': 'licensed'}
+        unset = [key for key, value in required.items() if os.getenv(key, '').lower() != value]
+        if not os.getenv('MARKET_GATEWAY_TOKEN') or not os.getenv('MARKET_GATEWAY_URL'):
+            unset.append('licensed gateway credentials')
+        if not os.getenv('APP_ORIGIN', '').startswith('https://'):
+            unset.append('HTTPS APP_ORIGIN')
+        if unset:
+            raise RuntimeError('Public mode requires ' + ', '.join(unset))
+    yield
+
+app=FastAPI(title='Clarivest',version='0.2.0',lifespan=lifespan)
 BASE=Path(__file__).parent
 app.mount('/assets',StaticFiles(directory=BASE/'static'),name='assets')
 
@@ -48,11 +62,18 @@ async def guard(request,call_next):
             return JSONResponse({'detail':'A bounded request body is required'},411)
 
         origin=request.headers.get('origin');host=request.headers.get('host','')
-        if origin and origin not in ('http://'+host,'https://'+host):return JSONResponse({'detail':'Cross-origin write rejected'},403)
+        public_origin = os.getenv('APP_ORIGIN', '').rstrip('/')
+        origins = (public_origin,) if public_origin else ('http://'+host,'https://'+host)
+        if origin and origin not in origins:return JSONResponse({'detail':'Cross-origin write rejected'},403)
         try:
             if int(request.headers.get('content-length','0'))>100000:return JSONResponse({'detail':'Request too large'},413)
         except ValueError:return JSONResponse({'detail':'Invalid length'},400)
-    response=await call_next(request);response.headers['X-Content-Type-Options']='nosniff';response.headers['Referrer-Policy']='no-referrer';response.headers['X-Frame-Options']='DENY';response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'";return response
+    response=await call_next(request);response.headers['X-Content-Type-Options']='nosniff'
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    if os.getenv('PUBLIC_MODE', '').lower() == 'true':
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000'
+    response.headers['Referrer-Policy']='no-referrer';response.headers['X-Frame-Options']='DENY';response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'";return response
 
 class ResearchInput(BaseModel):
     model_config=ConfigDict(extra='forbid')

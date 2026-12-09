@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 url = os.getenv("TEST_BASE_URL", "http://127.0.0.1:8765")
 screenshots = Path(os.getenv("BROWSER_OUTPUT", "browser-output"))
@@ -32,8 +32,14 @@ with sync_playwright() as playwright:
     page.get_by_role("button", name="Check and save allocation").click()
     page.get_by_text("Allocation rejected.", exact=True).wait_for()
     page.reload()
-    page.wait_for_function("document.querySelector('#positions input')?.value==='10000'")
+    expect(page.locator("#positions input").first).to_have_value("10000")
     page.screenshot(path=screenshots / "clarivest-desktop.png", full_page=True)
+    page.locator("#username").fill("browser-analyst")
+    page.locator("#password").fill("browser-only-password")
+    page.get_by_role("button", name="Create account").click()
+    expect(page.locator("#account-status")).to_contain_text("Signed in as browser-analyst")
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.locator("#account-status")).to_contain_text("Sign in to keep")
     page.set_viewport_size({"width": 390, "height": 844})
     page.emulate_media(reduced_motion="reduce")
     page.reload()

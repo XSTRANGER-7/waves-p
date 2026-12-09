@@ -1,7 +1,8 @@
 """Scenario effects are explicit assumptions. Unverified events never change forecasts."""
+import re
 import statistics
 
-from .market import DataUnavailable
+from .market import DataUnavailable, UNIVERSE
 
 
 def scenario(result, provider, market_move, mode):
@@ -15,7 +16,19 @@ def scenario(result, provider, market_move, mode):
     output = {"mode": mode, "thesis": thesis, "verification": result["verification"],
               "forecast": result["forecast"], "market_sensitivity": None,
               "probability_adjustment": None}
-    if mode != "hypothetical":
+    cited = set(result['verification']['evidence_ids'])
+    if mode == 'reported' and cited:
+        materials = [item for item in result['evidence'] if item['id'] in cited]
+        output['evidence_ids'] = [item['id'] for item in materials]
+        if any(re.search(r'\brepo rate\b|\bpolicy rate\b', item['passage'], re.I) for item in materials):
+            output['thesis'] = (
+                'Reassess net interest margins, funding costs and loan demand using the cited policy release.'
+                if UNIVERSE[result['symbol']] == 'Financials'
+                else 'Reassess financing costs and customer demand using the cited policy release.'
+            )
+        if result.get('thesis'):
+            output['judge'] = result['thesis']
+    if mode != 'hypothetical':
         return output
     try:
         stock = provider.history(result["symbol"])
