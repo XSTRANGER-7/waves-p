@@ -52,6 +52,8 @@ def debate(docs):
             stance, cited, quote, challenge = (raw[k] for k in ("stance", "evidence_id", "quote", "challenge_role"))
             if stance not in VERDICTS or challenge not in {"", *(p["role"] for p in peer_turns)}:
                 return None
+            if number == 2 and not challenge and stance != "insufficient":
+                return None
             if stance == "insufficient":
                 if quote or cited:
                     return None

@@ -70,6 +70,7 @@ function renderResearch(result, target) {
       verification.append(copy);
     }
   }
+  if (result.verification.status === 'source_match') verification.append(paragraph(result.event_assessment));
   for (const id of result.verification.evidence_ids) verification.append(paragraph('Matched evidence ' + id));
   if (result.quote) {
     append(verification, paragraph('Latest available quote ' + money(result.quote.price)),
@@ -137,6 +138,7 @@ function renderResearch(result, target) {
       paragraph([evidence.publisher, evidence.published_at, evidence.locator, evidence.id].filter(Boolean).join(' · '), 'muted'),
       paragraph(evidence.source_checked ? 'Passage checked against primary PDF' : 'Provider attribution pending independent verification'),
       source(evidence.url));
+    if (evidence.research_signal) entry.append(paragraph(evidence.research_signal, 'muted'));
     if (evidence.document_sha256) entry.append(paragraph('SHA-256 ' + evidence.document_sha256, 'muted'));
     passport.append(entry);
   }

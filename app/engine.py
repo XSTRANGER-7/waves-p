@@ -1,12 +1,14 @@
-import math,re,statistics,hashlib,os,json
-from datetime import date,datetime,timezone,timedelta
-import httpx
-from .market import UNIVERSE,safe_url
+import hashlib
+import math
+import re
+from collections import defaultdict
+from urllib.parse import urlsplit
+from .market import DataUnavailable, UNIVERSE, safe_url
 from .evidence import has_instruction
 from .agents import debate
 from .quant import forecast
 
-HYPE=re.compile(r'guaranteed|double\s+(in|your)|sure\s*shot|buy\s+(now|before)|no\s+risk|\d+\s*%\s*(return|profit)',re.I)
+HYPE=re.compile(r'गारंटी|पक्का\s+मुनाफा|guaranteed|double\s+(in|your)|sure\s*shot|buy\s+(now|before)|no\s+risk|\d+\s*%\s*(return|profit)',re.I)
 
 def evidence_id(x): return hashlib.sha256((x['url']+'\n'+x['passage']).encode()).hexdigest()[:16]
 def sanitize_docs(docs):
@@ -16,6 +18,17 @@ def sanitize_docs(docs):
         item=dict(x,id=evidence_id(x))
         if any(has_instruction(str(item.get(field, ''))) for field in ('passage', 'title', 'publisher', 'locator')): blocked.append({'id':item['id'],'title':item.get('title','Document'),'reason':'Instruction-like text quarantined'})
         else: good.append(item)
+    repeated = defaultdict(set)
+    for item in good:
+        if item.get('type') in ('news', 'sentiment') and HYPE.search(item['passage']):
+            copy = re.sub(r'[^\w]+', ' ', item['passage'].casefold()).strip()
+            repeated[copy].add(urlsplit(item['url']).hostname)
+    for item in good:
+        if item.get('type') in ('news', 'sentiment'):
+            copy = re.sub(r'[^\w]+', ' ', item['passage'].casefold()).strip()
+            item['research_signal'] = ('repeated promotional language' if len(repeated.get(copy, ())) > 1
+                                       else 'promotional language' if HYPE.search(item['passage'])
+                                       else 'unverified reporting')
     return good,blocked
 
 def check_claim(claim,docs):
@@ -47,10 +60,16 @@ def research(symbol,claim,provider):
     elif verification['status'] in ('blocked','unverified'):
         result['event_assessment']='Excluded from numeric and qualitative thesis; no event-driven probability adjustment.'
     else: result['event_assessment']='No external event submitted.'
-    result['debate'],result['llm_status']=debate(docs)
+    priority_ids = set(verification['evidence_ids'])
+    eligible = sorted(docs, key=lambda item: item['id'] not in priority_ids)
+    result['debate'],result['llm_status']=debate(eligible)
+    judge = next((turn for turn in result['debate'] if turn['role'] == 'Judge'), None)
+    result['thesis'] = judge
+    if judge and priority_ids and judge['evidence_id'] in priority_ids:
+        result['event_assessment'] = 'The judge considered the checked event and cited it in the updated thesis.'
+
     return result
 
-from .market import DataUnavailable
 
 def risk(capital,positions,peak,shock_sector,shock_pct):
     if not math.isfinite(capital) or capital<=0 or not math.isfinite(peak) or peak<capital: raise ValueError('Peak must be at least current equity; equity must be positive.')
@@ -62,7 +81,8 @@ def risk(capital,positions,peak,shock_sector,shock_pct):
         if amount>capital*.10+1e-8:violations.append(f'{sym} exceeds 10% position limit')
     for sec,amount in sectors.items():
         if amount>capital*.25+1e-8:violations.append(f'{sec} exceeds 25% sector limit')
+    if shock_sector not in UNIVERSE.values(): raise ValueError('Unsupported stress sector')
     if total>capital*.85+1e-8:violations.append('Minimum cash reserve is 15%')
     drawdown=1-capital/peak
-    if drawdown>=.12:violations.append('12% drawdown stop: no new allocation')
+    if drawdown>=.12-1e-12:violations.append('12% drawdown stop: no new allocation')
     return {'accepted':not violations,'violations':violations,'cash':round(capital-total,2),'sector_exposure':sectors,'drawdown':round(drawdown,4),'stress_loss':round(sectors.get(shock_sector,0)*shock_pct/100,2),'limits':{'position':.10,'sector':.25,'cash':.15,'drawdown':.12}}

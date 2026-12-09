@@ -1,4 +1,4 @@
-import os,sqlite3,json,secrets,hashlib,hmac
+import os,sqlite3,json,secrets,hashlib
 from pathlib import Path
 from datetime import datetime,timezone
 from typing import Literal
@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse,JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field,ConfigDict
 from .market import Provider,UNIVERSE,DataUnavailable
-from .engine import research,risk,forecast
+from .engine import research,risk
 from . import accounts, paper
 from .shock import scenario
 from contextlib import closing, contextmanager
@@ -21,6 +21,7 @@ app.mount('/assets',StaticFiles(directory=BASE/'static'),name='assets')
 def db():
     c=sqlite3.connect(os.getenv('DATABASE_PATH','clarivest.sqlite3'),timeout=10);c.row_factory=sqlite3.Row
     c.execute('PRAGMA journal_mode=WAL');c.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, owner TEXT, symbol TEXT, created TEXT, payload TEXT, outcome TEXT)');c.execute('CREATE TABLE IF NOT EXISTS portfolios (owner TEXT PRIMARY KEY, payload TEXT)');accounts.initialize(c)
+    c.execute('CREATE TABLE IF NOT EXISTS forecast_issues (owner TEXT, symbol TEXT, as_of TEXT, model TEXT, forecast_id TEXT, PRIMARY KEY(owner,symbol,as_of,model))')
     c.execute('CREATE TABLE IF NOT EXISTS paper_books (owner TEXT PRIMARY KEY, version INTEGER, payload TEXT)')
     c.execute('CREATE TABLE IF NOT EXISTS paper_events (owner TEXT, version INTEGER, created TEXT, payload TEXT, PRIMARY KEY(owner, version))')
     with closing(c), c:
@@ -79,7 +80,15 @@ def run(inp:ResearchInput,request:Request,response:Response):
     result['explanation'] = explanation(result['verification']['status'], f is not None, inp.language)
     if f:
         key=secrets.token_hex(12);created=datetime.now(timezone.utc).isoformat()
-        with db() as c:c.execute('INSERT INTO forecasts VALUES (?,?,?,?,?,NULL)',(key,who,symbol,created,json.dumps(f)))
+        with db() as c:
+            identity = (who, symbol, f['as_of'], f['model_version'])
+            issued = c.execute('INSERT OR IGNORE INTO forecast_issues VALUES (?,?,?,?,?)', (*identity, key))
+            if issued.rowcount:
+                c.execute('INSERT INTO forecasts VALUES (?,?,?,?,?,NULL)', (key, who, symbol, created, json.dumps(f)))
+            else:
+                existing = c.execute('SELECT forecasts.id, forecasts.payload FROM forecast_issues JOIN forecasts ON forecast_id=forecasts.id WHERE forecast_issues.owner=? AND forecast_issues.symbol=? AND as_of=? AND model=?', identity).fetchone()
+                key, payload = existing
+                result['forecast'] = json.loads(payload)
         result['forecast_id']=key
     return result
 @app.get('/api/forecasts')
@@ -181,11 +190,11 @@ def logout(request: Request, response: Response):
 
 def explanation(status, has_forecast, language):
     if language == 'hi':
-        claim = {'none': '??? ???? ???? ???? ????', 'blocked': '??????? ????????? ???? ???? ??? ??? ????',
-                 'unverified': '???? ?? ???????? ????? ??? ????? ????? ???? ?????',
-                 'source_match': '???? ?? ????? ??? ????????? ??? ????? ?????? ?? ????? ??????'}[status]
-        quant = ('?????? ???? 20 ???????? ?????? ??? ?????? 50 ?? ????? ???????? ?? ??????? ?????? ???'
-                 if has_forecast else '???????? ???????? ????? ?????? ?????? ???? ???')
+        claim = {'none': 'कोई दावा नहीं दिया गया।', 'blocked': 'संदिग्ध निर्देशों वाला दावा अलग रखा गया।',
+                 'unverified': 'दावे का प्राथमिक स्रोत में हूबहू मिलान नहीं मिला।',
+                 'source_match': 'दावे का वाक्य मूल दस्तावेज़ में मिला। संदर्भ और तारीख देखें।'}[status]
+        quant = ('अनुमान अगले 20 कारोबारी सत्रों में निफ्टी 50 से बेहतर प्रदर्शन की संभावना दिखाता है।'
+                 if has_forecast else 'पर्याप्त मूल्य इतिहास उपलब्ध नहीं है।')
     else:
         claim = {'none': 'No claim was submitted.', 'blocked': 'The claim was quarantined.',
                  'unverified': 'A checked primary source did not match the claim.',
@@ -255,8 +264,12 @@ def rebalance(inp: Rebalance, request: Request, response: Response):
         try:
             with db() as c:
                 if book:
-                    changed = c.execute('UPDATE paper_books SET version=?,payload=? WHERE owner=? AND version=?',
-                                        (updated['version'], payload, who, book['version']))
+                    original = c.execute('SELECT payload FROM paper_books WHERE owner=? AND version=?',
+                                         (who, book['version'])).fetchone()
+                    if not original or json.loads(original['payload']) != book:
+                        raise HTTPException(409, 'Portfolio changed. Refresh and retry.')
+                    changed = c.execute('UPDATE paper_books SET version=?,payload=? WHERE owner=? AND version=? AND payload=?',
+                                        (updated['version'], payload, who, book['version'], original['payload']))
                     if not changed.rowcount:
                         raise HTTPException(409, 'Portfolio changed. Refresh and retry.')
                 else:
