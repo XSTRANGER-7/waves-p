@@ -1,24 +1,33 @@
-# API and authorized data contract
+# API and gateway contract
 
-Application endpoints (same origin, JSON, anonymous opaque cookie session):
+The generated OpenAPI schema is at `/docs`. All API writes use JSON and are same-origin. Account mode can be required by environment. Session and account cookies are HttpOnly and SameSite Strict. Browser responses under `/api/` are marked no-store.
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | /api/status | Provider configuration and supported symbols |
-| POST | /api/research | {symbol, claim} -> verification, evidence, quote, forecast, agent findings |
-| GET | /api/forecasts | Latest 100 session forecasts |
-| POST | /api/forecasts/evaluate | Resolve up to 30 matured forecasts using provider history |
-| POST | /api/risk | {capital, peak, positions:[{symbol,amount}],shock_sector,shock_pct} -> checks; save accepted only |
-| GET | /api/portfolio | Last accepted allocation |
+| Method and path | Behavior |
+| --- | --- |
+| GET /healthz | Lightweight process health |
+| GET /api/status | Provider mode, permission code and NSE universe |
+| GET /api/account | Account session status |
+| POST /api/account/register | Create username/password account and start a session |
+| POST /api/account/login | Start a revocable account session |
+| POST /api/logout | Revoke current account session |
+| POST /api/research | Symbol, optional claim, language and primary source; creates a forecast issue when eligible |
+| POST /api/shock | Research input plus reported or hypothetical mode and decimal market move; examines an event without issuing a duplicate forecast |
+| GET /api/forecasts | Owner-scoped forecasts and outcomes |
+| POST /api/forecasts/evaluate | Resolve eligible pending estimates and score Brier |
+| GET /api/portfolio | Saved allocation plan |
+| POST /api/risk | Validate and save a manual allocation and return sector stress |
+| POST /api/paper/rebalance | Initial capital, position weights and stress settings; save an accepted marked book |
+| POST /api/paper/mark | Obtain dated closing marks and update the book's observed peak |
 
-## Licensed gateway (external service, not bundled)
+## Licensed gateway
 
-All endpoints HTTPS, Authorization Bearer token, bounded request timeout; configured only by server operator. Implement against a licensed vendor, not an arbitrary scraping service. Use exact passage text with permission to display/store/share with models. Example payloads below are synthetic schemas, not market observations.
+Clarivest sends a server-side bearer token to `MARKET_GATEWAY_URL`. The gateway operator is responsible for connecting an authorized vendor. Enable `MARKET_DATA_PERMISSION=licensed` only once your agreement covers intended retention, sharing and publication.
 
-`GET /history?symbol=TCS&period=5y` -> `{"provider":"Authorized vendor","source_url":"https://vendor.example/history","bars":[{"date":"2026-01-01","close":100.0}]}`. Supply >=100 aligned exchange trading-day adjusted closes (ideally 5 years), use consistent corporate-action-adjusted benchmark `NIFTY50`, dates in Asia/Kolkata. The adapter requires 90 bars; model requires additional samples. Do not mix adjusted and unadjusted series.
+| Gateway path | Query and response |
+| --- | --- |
+| GET /quote | `symbol`. Return `price` (positive INR), `as_of` (ISO-8601 timestamp with offset), `source_url` (HTTPS), `provider`, `kind` describing latency. |
+| GET /history | `symbol`, `period=5y`. Return `provider`, `source_url`, `bars` of ISO exchange dates and positive adjusted daily `close` values. Supported benchmark key is `NIFTY50`. |
+| GET /evidence | `symbol`. Return `items` with `url`, `title`, `passage`, `published_at`, `type` (`filing`, `official`, `news`, `sentiment`), `publisher` and `locator`. Primary PDFs require a one-based locator such as `Page 12`. |
 
-`GET /quote?symbol=TCS` -> `{"provider":"Authorized vendor","source_url":"https://vendor.example/quote","price":100.0,"as_of":"2026-01-01T15:30:00+05:30","kind":"licensed delayed snapshot"}`. Use the actual exchange timestamp and latency classification; quote is pulled on demand, not streamed.
+Missing quote, history and evidence coverage have separate status fields. No generated observations replace an unavailable market feed. Market series snapshots show adjusted closes; quote cards show the latest available provider quote with timestamp. Exact passage checks skip unsupported hosts and unsuccessful retrievals. Configure `OFFICIAL_FILING_HOSTS` only for vetted issuer domains serving public PDFs.
 
-`GET /evidence?symbol=TCS` -> `{"items":[{"type":"filing","publisher":"Exchange/issuer","title":"Official announcement","url":"https://vendor.example/document","published_at":"2026-01-01T10:00:00+05:30","locator":"page 2, paragraph 3","passage":"Exact authorized original text."}]}`. Supported types: filing, official, news, sentiment. Gateway must ensure company relevance, source authenticity and permissions; the app cannot independently prove provider classifications. Cap passages, paginate and preserve document checksums at production stage. Return errors when unavailable, never synthetic data.
-
-Optional LLM uses configured OpenAI-compatible `/chat/completions`, JSON response with evidence ID and exact quote. No tool access. Model is permitted only when evidence sharing is authorized.

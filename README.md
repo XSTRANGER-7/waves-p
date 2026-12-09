@@ -1,62 +1,56 @@
-# Clarivest — clarity before conviction
+# Clarivest
 
-An evidence-first educational research desk for Indian equities. Working name (not trademark- or domain-cleared). Original responsive design inspired by the editorial typography, modular layouts and motion language of Whenevr and MotionXD; no Framer template code or assets copied.
+An evidence-first research desk for Indian equities. Check a market claim against its source, follow independent analyst rounds, compare a 20-session forecast to Nifty 50, and stress-test a paper portfolio. English and Hindi explanations are available in the research and Shock Lab results.
 
-**Status: runnable local alpha, not a production-ready investment platform.** No made-up market prices, no real trades, no guarantees. Default `disabled` intentionally returns data unavailable. The private Yahoo adapter retrieves actual data when available, but is not licensed for public redistribution. A licensed gateway adapter is implemented; a gateway/vendor account is not supplied. Read `docs/IMPLEMENTATION.md` and `docs/API.md` before public deployment.
+**Release status:** The application ships with market access disabled. A permitted market and disclosure provider, a permitted model endpoint, and a deployment target are required for the live acceptance run. See the [acceptance matrix](docs/IMPLEMENTATION.md) and [test record](docs/TEST_REPORT.md).
 
-## Start locally (Python 3.11+)
+## Start locally
 
-```bash
+```sh
 python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
+# Windows: .venv\Scripts\Activate.ps1
 # macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-# Windows: copy .env.example .env
-# macOS/Linux: cp .env.example .env
-python -m uvicorn app.main:app --reload --port 8000
+python -m pip install -r requirements-dev.txt
+# Copy .env.example to .env and set credentials only in .env.
+python -m uvicorn app.main:app --port 8000
 ```
 
-Open http://127.0.0.1:8000. OpenAPI: http://127.0.0.1:8000/docs.
+Open [the workspace](http://127.0.0.1:8000), [the API schema](http://127.0.0.1:8000/docs) or [the health endpoint](http://127.0.0.1:8000/healthz).
 
-## Actual market data
+## Workflows
 
-For **private research only**, where provider terms permit, edit `.env`:
+- **Research desk** shows source URLs, quotes, timestamps, attribution and filing locators. A claim receives a source match only after its text matches independently checked primary evidence.
+- **Analyst desk** uses separate bull, bear and quant calls, a peer rebuttal round and a judge call. The interface accepts only schema-valid decisions and literal quotes from supplied evidence. Partial rounds are visible when a model response fails validation.
+- **Shock Lab** accepts a judge-supplied claim and optional official PDF or RBI press release. A checked policy event can update the cited research thesis. A hypothetical Nifty move uses observed historical beta and has a separate result.
+- **Paper portfolio** has a manual planning mode and a price-marked book. Marked rebalances use the existing paper NAV. Limits are 10% per position, 25% per sector, 15% cash and a 12% drawdown stop. Browser sessions can stay anonymous in local mode. Sign in to persist an account-owned book.
+- **Forecast ledger** stores issue-time model version, price anchors, sources, probability and creation time. Matured forecasts receive an observed direction and Brier score.
 
-```dotenv
-MARKET_PROVIDER=yahoo
-MARKET_DATA_PERMISSION=private
-```
+## Data providers and AI disclosure
 
-This enables fresh provider requests for adjusted 5-year daily history, latest available 1-minute bars and news headlines/summaries. Market closure, delays and outages are labelled. It does not provide a guaranteed real-time exchange feed or official filings. For licensed deployment set `MARKET_PROVIDER=gateway`, `MARKET_DATA_PERMISSION=licensed`, `MARKET_GATEWAY_URL`, `MARKET_GATEWAY_TOKEN`; implement the documented provider contract against your authorized vendor. Do not expose private Yahoo data on a public deployment. Optional OpenAI-compatible model: set `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `ALLOW_LLM_EVIDENCE=true` only with data sharing permission. No key is shipped. Model outputs are validated verbatim excerpts, not trusted fact synthesis.
+| Source | Role |
+| --- | --- |
+| [Permitted market-data gateway](docs/API.md) | Operator-provided HTTPS adapter for real NSE equity and Nifty 50 prices, filings, news and sentiment. Configure agreement, provenance and data-use permissions before enabling it. |
+| [NSE data policy](https://www.nse.in/static/market-data/nse-data-policy) and BSE / issuer archives | Independently retrieve allowlisted primary PDFs and validate an exact passage at the cited page. Add issuer hostnames only after confirming access and use rights. |
+| [Reserve Bank of India](https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx) | Verify a submitted official press release passage for a reported shock. |
+| [Yahoo Finance via yfinance](https://github.com/ranaroussi/yfinance) | Optional local private research for adjusted closes, latest available minute bar and news summaries. Provider terms apply. |
+| [Upstox API usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) | Reviewed as an alternative. This release ships without an Upstox connector. |
+| OpenAI-compatible chat completions | Optional runtime model through operator settings. Set `ALLOW_LLM_EVIDENCE=true` only if sharing passages with the model provider is permitted. |
+| OpenAI Codex / ChatGPT | Used to build, test and document Clarivest. Automated tests use clearly synthetic input and mocked model calls. |
 
-## What's working
+Design references are [Whenevr](https://whenevr.framer.website/) and [MotionXD](https://motionxd.framer.website/). Clarivest uses its own interface and graphics. The [PromptWaves handbook](https://drive.google.com/file/d/1caV3fVVlWljsTO3dkNNhlE1gXPLL4HRj/view) defines the judging requirements.
 
-- Responsive editorial landing page and research workspace; 12 NSE symbols.
-- Quote/history/news provider interfaces, actual Yahoo private adapter, licensed gateway adapter, explicit outage states.
-- Exact official sentence matching, injection-pattern quarantine, evidence passport, conservative unverified status. News is not official corroboration.
-- Independent bull/bear/quant roles and judge summary backed by statistical calculations; optional LLM excerpt selection. Not yet a true adversarial multi-round AI debate.
-- 20-session relative-performance forecast using historical conditional frequency and chronological holdout Brier score; no invented model certainty.
-- Session-scoped append-only prediction records and manual matured forecast evaluation; paper allocation checks with fixed limits and persistence.
-- Shock lab reuses the real research API; simulated prompts are labeled. Unverified inputs do not alter probabilities. Genuine-event numeric impact model is outstanding.
+## Verification and deployment
 
-## Testing
-
-```bash
-pip install -r requirements-dev.txt
+```sh
 python -m pytest -q
 node --check app/static/app.js
-# In terminal 1: start disabled-mode server on 8765
-# In terminal 2: set TEST_BASE_URL=http://127.0.0.1:8765 and CHROMIUM_PATH to local Chromium binary
+python -m playwright install chromium
+# Start Uvicorn on 8765 with MARKET_PROVIDER=disabled in a separate terminal.
 python tests/browser_smoke.py
+python tests/live_check.py
 ```
 
-Unit/API tests use explicit synthetic fixtures, never shown to users as market data. See `docs/TEST_REPORT.md` for actual execution results. Live provider and full browser tests are not validated in the authoring environment. Dockerfile and GitHub Actions provided; neither has been run remotely. To run Docker use `docker build -t clarivest .` and `docker run --env-file .env -p 8000:8000 -v clarivest-data:/data -e DATABASE_PATH=/data/clarivest.sqlite3 clarivest` (ensure volume ownership permits UID 10001). No public deployment or GitHub push was performed.
+The live check requires a licensed gateway and model credentials in `.env`. See [deployment](docs/DEPLOYMENT.md), [architecture](docs/ARCHITECTURE.md), [API contracts](docs/API.md) and [project instructions](AGENTS.md).
 
-## Sources & disclosure
+Clarivest is for educational research and simulation. It sends no real orders and makes no return promises. Forecasts describe uncertainty and can be wrong.
 
-- Hackathon: [PromptWaves handbook](https://drive.google.com/file/d/1caV3fVVlWljsTO3dkNNhlE1gXPLL4HRj/view), pp. 3–6.
-- [yfinance terms and README](https://github.com/ranaroussi/yfinance/blob/main/README.md), [NSE data policy](https://www.nse.in/static/market-data/nse-data-policy), [NSE real-time subscriptions](https://www.nse.in/static/market-data/real-time-data-subscription), [NSE MCP](https://www.nseindia.in/nse-mcp), [Upstox API policy](https://upstox.com/developer/api-documentation/api-usage-policy/).
-- Design references: https://whenevr.framer.website/ and https://motionxd.framer.website/.
-- AI coding assistant: ChatGPT (GPT-6.2) used to author this initial implementation and documentation. Declare any additional models/providers used during the event. No model keys included.
-
-Educational use only. No investment advice, brokerage connection or actual execution. Real-user launch requires authorized data, legal/regulatory review, security review and tested reliability.
