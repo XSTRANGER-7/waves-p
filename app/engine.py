@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from urllib.parse import urlsplit
 from .market import DataUnavailable, UNIVERSE, safe_url
-from .evidence import filing_matches, has_instruction, official_kind
+from .evidence import filing_matches, has_instruction, official_kind, sentence_digest
 from .agents import debate
 from .quant import forecast
 
@@ -37,7 +37,7 @@ def check_claim(claim,docs):
     # Conservative literal match only. Paraphrases, partial claims, dates and numbers never auto-verify.
     normalize=lambda s:' '.join(s.casefold().split()).strip(' .!?')
     text=normalize(claim)
-    hits=[x['id'] for x in docs if x.get('source_checked') is True and x.get('type') in ('official','filing') and len(text)>=25 and any(text==normalize(s) for s in re.split(r'(?<=[.!?])\s+|\n',x['passage']))]
+    hits=[x['id'] for x in docs if x.get('source_checked') is True and x.get('type') in ('official','filing') and len(text)>=25 and sentence_digest(claim) in x.get('sentence_hashes', ()) and any(text==normalize(s) for s in re.split(r'(?<=[.!?।])\s+|\n',x['passage']))]
     return {'status':'source_match' if hits else 'unverified','reason':'Exact attributed source sentence found; inspect context, date and authenticity.' if hits else ('Promotional language detected; no exact official source match.' if HYPE.search(claim) else 'No exact official source match. Not evidence of falsity.'),'evidence_ids':hits}
 
 def research(symbol, claim, provider, primary_url='', locator=''):
@@ -47,7 +47,7 @@ def research(symbol, claim, provider, primary_url='', locator=''):
         if kind:
             item = {'url': primary_url, 'passage': claim.strip(), 'type': 'official',
                     'title': 'Submitted primary source', 'publisher': urlsplit(primary_url).hostname,
-                    'locator': locator if kind == 'pdf' else 'Press release paragraph'}
+                    'locator': locator if kind == 'pdf' else 'Press release paragraph', 'require_full_sentence': True}
             checked = filing_matches(item)
             if checked:
                 raw = [{**item, **checked}, *raw]
@@ -88,6 +88,9 @@ def research(symbol, claim, provider, primary_url='', locator=''):
     if judge and priority_ids and judge['evidence_id'] in priority_ids:
         result['event_assessment'] = 'The judge considered the checked event and cited it in the updated thesis.'
 
+    for item in result['evidence']:
+        item.pop('sentence_hashes', None)
+        item.pop('require_full_sentence', None)
     return result
 
 

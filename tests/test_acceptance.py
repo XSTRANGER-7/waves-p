@@ -136,6 +136,13 @@ def test_rbi_release_checks_only_visible_paragraphs(monkeypatch):
     record = {"url": url, "locator": "Press release paragraph", "passage": claim}
     assert evidence.filing_matches(record)["source_format"] == "html"
     assert evidence.filing_matches({**record, "passage": "Secret fabricated HTML paragraph."}) is None
+    assert evidence.filing_matches({**record, "require_full_sentence": True})
+    fragment = "voted to increase the policy repo rate."
+    checked = evidence.filing_matches({**record, "passage": fragment})
+    assert checked
+    attributed, _ = sanitize_docs([{**doc(fragment), **checked}])
+    assert check_claim(fragment, attributed)["status"] == "unverified"
+    assert evidence.filing_matches({**record, "passage": fragment, "require_full_sentence": True}) is None
 
 
 def test_repeated_promotional_signal_never_becomes_verified():

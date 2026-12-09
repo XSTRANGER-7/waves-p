@@ -74,6 +74,11 @@ def official_kind(url):
     return None
 
 
+def sentence_digest(text):
+    canonical = " ".join(normalized(text).casefold().split()).strip(" .!?।")
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def filing_matches(item):
     """Return independent source metadata only if the exact excerpt appears at its locator."""
     url = item["url"]
@@ -108,10 +113,16 @@ def filing_matches(item):
             parser = PressReleaseText()
             parser.feed(data.decode("utf-8", errors="replace"))
             sources = parser.paragraphs
-        if not any(passage in text and not has_instruction(text) for text in sources):
+        matching = [text for text in sources if passage in text and not has_instruction(text)]
+        if not matching:
+            return None
+        sentence_hashes = {sentence_digest(sentence) for text in matching
+                           for sentence in re.split(r'(?<=[.!?।])\s+', text)
+                           if sentence.endswith(('.', '!', '?', '।'))}
+        if item.get('require_full_sentence') and sentence_digest(passage) not in sentence_hashes:
             return None
     except Exception:
         # Retrieval and parsing are an external trust boundary. Fail closed.
         return None
     return {"document_sha256": hashlib.sha256(data).hexdigest(), "source_checked": True,
-            "source_format": kind}
+            "source_format": kind, "sentence_hashes": sorted(sentence_hashes)}
