@@ -123,3 +123,25 @@ def test_chronological_calibration_report():
     assert sum(item["count"] for item in result["reliability"]) == result["holdout_windows"]
     assert result["calibration_windows"] > 0 and 0 <= result["baseline_brier"] <= 1
 
+
+
+def test_rbi_release_checks_only_visible_paragraphs(monkeypatch):
+    url = "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=64116"
+    claim = "The committee voted to increase the policy repo rate."
+    body = b"<p>The committee voted to increase the policy repo rate.</p><script>Secret fabricated HTML paragraph.</script>"
+    original = httpx.Client
+    monkeypatch.setattr(evidence.httpx, "Client", lambda **kwargs: original(
+        transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, headers={"content-type": "text/html; charset=utf-8"}, content=body)), **kwargs))
+    record = {"url": url, "locator": "Press release paragraph", "passage": claim}
+    assert evidence.filing_matches(record)["source_format"] == "html"
+    assert evidence.filing_matches({**record, "passage": "Secret fabricated HTML paragraph."}) is None
+
+
+def test_repeated_promotional_signal_never_becomes_verified():
+    claim = "Buy now for guaranteed returns from this company."
+    first = {**doc(claim, checked=False), "type": "news"}
+    second = {**first, "url": "https://example.org/headlines", "type": "sentiment"}
+    documents, _ = sanitize_docs([first, second])
+    assert {row["research_signal"] for row in documents} == {"repeated promotional language"}
+    assert check_claim(claim, documents)["status"] == "unverified"
