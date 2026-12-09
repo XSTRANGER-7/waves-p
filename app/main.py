@@ -1,0 +1,92 @@
+import os,sqlite3,json,secrets,hashlib,hmac
+from pathlib import Path
+from datetime import datetime,timezone
+from typing import Literal
+from dotenv import load_dotenv
+from fastapi import FastAPI,Request,Response,HTTPException
+from fastapi.responses import FileResponse,JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel,Field,ConfigDict
+from .market import Provider,UNIVERSE,DataUnavailable
+from .engine import research,risk,forecast
+load_dotenv()
+app=FastAPI(title='Clarivest',version='0.1.0')
+BASE=Path(__file__).parent
+app.mount('/assets',StaticFiles(directory=BASE/'static'),name='assets')
+
+def db():
+    c=sqlite3.connect(os.getenv('DATABASE_PATH','clarivest.sqlite3'),timeout=10);c.row_factory=sqlite3.Row
+    c.execute('PRAGMA journal_mode=WAL');c.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, owner TEXT, symbol TEXT, created TEXT, payload TEXT, outcome TEXT)');c.execute('CREATE TABLE IF NOT EXISTS portfolios (owner TEXT PRIMARY KEY, payload TEXT)');return c
+
+def owner(request,response):
+    token=request.cookies.get('clarivest_session','')
+    if len(token)!=64 or any(x not in '0123456789abcdef' for x in token):
+        token=secrets.token_hex(32);response.set_cookie('clarivest_session',token,httponly=True,samesite='strict',secure=os.getenv('COOKIE_SECURE','false').lower()=='true',max_age=60*60*24*30)
+    return hashlib.sha256(token.encode()).hexdigest()
+
+@app.middleware('http')
+async def guard(request,call_next):
+    if request.method=='POST':
+        origin=request.headers.get('origin');host=request.headers.get('host','')
+        if origin and origin not in ('http://'+host,'https://'+host):return JSONResponse({'detail':'Cross-origin write rejected'},403)
+        try:
+            if int(request.headers.get('content-length','0'))>100000:return JSONResponse({'detail':'Request too large'},413)
+        except ValueError:return JSONResponse({'detail':'Invalid length'},400)
+    response=await call_next(request);response.headers['X-Content-Type-Options']='nosniff';response.headers['Referrer-Policy']='no-referrer';response.headers['X-Frame-Options']='DENY';response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'";return response
+
+class ResearchInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    symbol:str=Field(max_length=20);claim:str=Field(default='',max_length=4000)
+class Position(BaseModel):
+    symbol:str;amount:float=Field(ge=0,le=1e9,allow_inf_nan=False)
+class RiskInput(BaseModel):
+    capital:float=Field(gt=0,le=1e10,allow_inf_nan=False);peak:float=Field(gt=0,le=1e10,allow_inf_nan=False);positions:list[Position]=Field(max_length=12);shock_sector:str='Financials';shock_pct:float=Field(default=20,ge=0,le=100,allow_inf_nan=False)
+@app.get('/')
+def index():return FileResponse(BASE/'static'/'index.html')
+@app.get('/api/status')
+def status(request:Request,response:Response):
+    owner(request,response);p=Provider();return {'provider':p.mode,'permission':p.permission,'universe':UNIVERSE,'note':'Education only. No real trades. Data freshness depends on provider.'}
+@app.post('/api/research')
+def run(inp:ResearchInput,request:Request,response:Response):
+    who=owner(request,response);symbol=inp.symbol.upper()
+    if symbol not in UNIVERSE:raise HTTPException(422,'Unsupported symbol')
+    result=research(symbol,inp.claim,Provider());f=result['forecast']
+    if f:
+        key=secrets.token_hex(12);created=datetime.now(timezone.utc).isoformat()
+        with db() as c:c.execute('INSERT INTO forecasts VALUES (?,?,?,?,?,NULL)',(key,who,symbol,created,json.dumps(f)))
+        result['forecast_id']=key
+    return result
+@app.get('/api/forecasts')
+def ledger(request:Request,response:Response):
+    who=owner(request,response)
+    with db() as c:rows=c.execute('SELECT id,symbol,created,payload,outcome FROM forecasts WHERE owner=? ORDER BY created DESC LIMIT 100',(who,)).fetchall()
+    return [{'id':r['id'],'symbol':r['symbol'],'created':r['created'],**json.loads(r['payload']),'outcome':json.loads(r['outcome']) if r['outcome'] else None} for r in rows]
+@app.post('/api/forecasts/evaluate')
+def evaluate(request:Request,response:Response):
+    who=owner(request,response);p=Provider();count=0
+    with db() as c:rows=c.execute('SELECT * FROM forecasts WHERE owner=? AND outcome IS NULL LIMIT 30',(who,)).fetchall()
+    if not rows:return {'evaluated':0}
+    try:
+        index=p.history('NIFTY50');cache={};b={x['date']:x['close'] for x in index['bars']}
+        for r in rows:
+            f=json.loads(r['payload']);sym=r['symbol']
+            if sym not in cache:cache[sym]=p.history(sym)
+            s={x['date']:x['close'] for x in cache[sym]['bars']};dates=sorted(d for d in s.keys()&b.keys() if d>f['as_of'])
+            if len(dates)<f['horizon_sessions'] or f['as_of'] not in s or f['as_of'] not in b:continue
+            end=dates[f['horizon_sessions']-1];y=int(s[end]/s[f['as_of']]>b[end]/b[f['as_of']]);out={'date':end,'outperformed':bool(y),'brier':round((f['probability']-y)**2,5)}
+            with db() as c:c.execute('UPDATE forecasts SET outcome=? WHERE id=? AND owner=? AND outcome IS NULL',(json.dumps(out),r['id'],who));count+=1
+    except DataUnavailable as e:raise HTTPException(503,str(e))
+    return {'evaluated':count}
+@app.post('/api/risk')
+def check(inp:RiskInput,request:Request,response:Response):
+    who=owner(request,response)
+    try:result=risk(inp.capital,[x.model_dump() for x in inp.positions],inp.peak,inp.shock_sector,inp.shock_pct)
+    except ValueError as e:raise HTTPException(422,str(e))
+    if result['accepted']:
+        with db() as c:c.execute('INSERT INTO portfolios VALUES (?,?) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload',(who,json.dumps(inp.model_dump())))
+    return result
+@app.get('/api/portfolio')
+def portfolio(request:Request,response:Response):
+    who=owner(request,response)
+    with db() as c:r=c.execute('SELECT payload FROM portfolios WHERE owner=?',(who,)).fetchone()
+    return json.loads(r['payload']) if r else None
