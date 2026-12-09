@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field,ConfigDict
 from .market import Provider,UNIVERSE,DataUnavailable
 from .engine import research,risk,forecast
+from . import accounts
 load_dotenv()
 app=FastAPI(title='Clarivest',version='0.1.0')
 BASE=Path(__file__).parent
@@ -16,9 +17,15 @@ app.mount('/assets',StaticFiles(directory=BASE/'static'),name='assets')
 
 def db():
     c=sqlite3.connect(os.getenv('DATABASE_PATH','clarivest.sqlite3'),timeout=10);c.row_factory=sqlite3.Row
-    c.execute('PRAGMA journal_mode=WAL');c.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, owner TEXT, symbol TEXT, created TEXT, payload TEXT, outcome TEXT)');c.execute('CREATE TABLE IF NOT EXISTS portfolios (owner TEXT PRIMARY KEY, payload TEXT)');return c
+    c.execute('PRAGMA journal_mode=WAL');c.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, owner TEXT, symbol TEXT, created TEXT, payload TEXT, outcome TEXT)');c.execute('CREATE TABLE IF NOT EXISTS portfolios (owner TEXT PRIMARY KEY, payload TEXT)');accounts.initialize(c);return c
 
 def owner(request,response):
+    with db() as connection:
+        user = accounts.active(connection, request)
+    if user:
+        return 'account:' + user['id']
+    if os.getenv('REQUIRE_ACCOUNT', '').lower() == 'true':
+        raise HTTPException(401, 'Sign in to use this workspace')
     token=request.cookies.get('clarivest_session','')
     if len(token)!=64 or any(x not in '0123456789abcdef' for x in token):
         token=secrets.token_hex(32);response.set_cookie('clarivest_session',token,httponly=True,samesite='strict',secure=os.getenv('COOKIE_SECURE','false').lower()=='true',max_age=60*60*24*30)
@@ -27,6 +34,11 @@ def owner(request,response):
 @app.middleware('http')
 async def guard(request,call_next):
     if request.method=='POST':
+        if request.headers.get('content-type', '').split(';', 1)[0] != 'application/json':
+            return JSONResponse({'detail':'Use application/json'},415)
+        if request.headers.get('transfer-encoding'):
+            return JSONResponse({'detail':'A bounded request body is required'},411)
+
         origin=request.headers.get('origin');host=request.headers.get('host','')
         if origin and origin not in ('http://'+host,'https://'+host):return JSONResponse({'detail':'Cross-origin write rejected'},403)
         try:
@@ -45,11 +57,16 @@ class RiskInput(BaseModel):
 def index():return FileResponse(BASE/'static'/'index.html')
 @app.get('/api/status')
 def status(request:Request,response:Response):
-    owner(request,response);p=Provider();return {'provider':p.mode,'permission':p.permission,'universe':UNIVERSE,'note':'Education only. No real trades. Data freshness depends on provider.'}
+    if os.getenv('REQUIRE_ACCOUNT', '').lower() != 'true': owner(request,response)
+    p=Provider();return {'provider':p.mode,'permission':p.permission,'universe':UNIVERSE,'note':'Education only. No real trades. Data freshness depends on provider.'}
 @app.post('/api/research')
 def run(inp:ResearchInput,request:Request,response:Response):
     who=owner(request,response);symbol=inp.symbol.upper()
     if symbol not in UNIVERSE:raise HTTPException(422,'Unsupported symbol')
+    with db() as connection:
+        permitted = accounts.reserve(connection, 'research:' + (request.client.host if request.client else 'unknown'), 24, 600)
+    if not permitted:
+        raise HTTPException(429, 'Research limit reached. Retry later.')
     result=research(symbol,inp.claim,Provider());f=result['forecast']
     if f:
         key=secrets.token_hex(12);created=datetime.now(timezone.utc).isoformat()
@@ -73,8 +90,10 @@ def evaluate(request:Request,response:Response):
             if sym not in cache:cache[sym]=p.history(sym)
             s={x['date']:x['close'] for x in cache[sym]['bars']};dates=sorted(d for d in s.keys()&b.keys() if d>f['as_of'])
             if len(dates)<f['horizon_sessions'] or f['as_of'] not in s or f['as_of'] not in b:continue
-            end=dates[f['horizon_sessions']-1];y=int(s[end]/s[f['as_of']]>b[end]/b[f['as_of']]);out={'date':end,'outperformed':bool(y),'brier':round((f['probability']-y)**2,5)}
-            with db() as c:c.execute('UPDATE forecasts SET outcome=? WHERE id=? AND owner=? AND outcome IS NULL',(json.dumps(out),r['id'],who));count+=1
+            end=dates[f['horizon_sessions']-1];y=int(s[end]/f['stock_start']>b[end]/f['index_start']);out={'date':end,'outperformed':bool(y),'brier':round((f['probability']-y)**2,5)}
+            with db() as c:
+                changed = c.execute('UPDATE forecasts SET outcome=? WHERE id=? AND owner=? AND outcome IS NULL',(json.dumps(out),r['id'],who))
+                count += changed.rowcount
     except DataUnavailable as e:raise HTTPException(503,str(e))
     return {'evaluated':count}
 @app.post('/api/risk')
@@ -90,3 +109,62 @@ def portfolio(request:Request,response:Response):
     who=owner(request,response)
     with db() as c:r=c.execute('SELECT payload FROM portfolios WHERE owner=?',(who,)).fetchone()
     return json.loads(r['payload']) if r else None
+
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    username: str = Field(min_length=3, max_length=48)
+    password: str = Field(min_length=12, max_length=128)
+
+
+@app.get('/healthz')
+def health():
+    return {'status': 'ok'}
+
+
+@app.get('/api/account')
+def account(request: Request):
+    with db() as c:
+        row = accounts.active(c, request)
+    return {'username': row['username'] if row else None, 'required': os.getenv('REQUIRE_ACCOUNT', '').lower() == 'true'}
+
+
+@app.post('/api/account/{action}')
+def authenticate(action: Literal['register', 'login'], inp: Credentials, request: Request, response: Response):
+    username = inp.username.strip().lower()
+    if not accounts.NAME.fullmatch(username):
+        raise HTTPException(422, 'Choose a valid username')
+    client = request.client.host if request.client else 'unknown'
+    with db() as c:
+        allowed = accounts.reserve(c, 'auth-ip:' + client, 20, 900)
+        allowed_name = accounts.reserve(c, 'auth-name:' + username, 8, 900)
+    if not allowed or not allowed_name:
+        raise HTTPException(429, 'Too many attempts. Retry later.')
+    with db() as c:
+        if action == 'register':
+            if os.getenv('ALLOW_REGISTRATION', 'true').lower() != 'true':
+                raise HTTPException(403, 'Registration is closed')
+            salt = secrets.token_bytes(16)
+            user_id = secrets.token_hex(16)
+            hashed = accounts.password_hash(inp.password, salt)
+            try:
+                c.execute('INSERT INTO users VALUES (?,?,?,?)', (user_id, username, salt, hashed))
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, 'Username unavailable')
+        else:
+            row = c.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
+            if not accounts.credentials_match(row, inp.password):
+                raise HTTPException(401, 'Invalid credentials')
+            user_id = row['id']
+        accounts.new_session(c, request, response, user_id)
+    return {'username': username}
+
+
+@app.post('/api/logout')
+def logout(request: Request, response: Response):
+    with db() as c:
+        c.execute('DELETE FROM sessions WHERE token_hash=?',
+                  (accounts.digest(request.cookies.get(accounts.ACCOUNT_COOKIE, '')),))
+    response.delete_cookie(accounts.ACCOUNT_COOKIE, httponly=True, samesite='strict',
+                           secure=os.getenv('COOKIE_SECURE', '').lower() == 'true')
+    return {'username': None}
