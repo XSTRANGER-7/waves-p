@@ -76,10 +76,10 @@
       <article class="card"><form id="risk-form">
         <label for="capital">Current virtual equity (INR)</label><input id="capital" type="number" value="100000" min="1" step=".01" required>
         <label for="peak">Peak virtual equity (INR)</label><input id="peak" type="number" value="100000" min="1" step=".01" required>
-        <div id="positions"></div><button type="button" class="pill outline" id="add-position">+ Add position</button>
+        <div id="positions"></div><button type="button" class="pill outline" id="add-position" disabled>+ Add position</button>
         <label for="shock-sector">Stress sector</label><select id="shock-sector"></select>
         <label for="shock-pct">Simulated sector loss (%)</label><input id="shock-pct" type="number" value="20" min="0" max="100" required>
-        <button class="pill dark" type="submit">Check and save allocation ↗</button>
+        <button class="pill dark" type="submit" disabled>Check and save allocation ↗</button>
       </form></article>
       <article class="card accent" id="risk-result" aria-live="polite">
         <h3>Know your downside.</h3><p>10% per stock, 25% per sector, 15% minimum cash and a 12% drawdown stop.</p>
@@ -88,7 +88,7 @@
     <article class="card paper-tools">
       <h3>Mark and rebalance</h3>
       <p>Use the allocation above as target weights. Marks use dated closing prices from the configured provider.</p>
-      <div class="actions"><button id="rebalance" class="pill dark">Save marked targets</button><button id="mark-portfolio" class="pill outline">Refresh market marks</button></div>
+      <div class="actions"><button id="rebalance" disabled class="pill dark">Save marked targets</button><button id="mark-portfolio" disabled class="pill outline">Refresh market marks</button></div>
       <div id="paper-result" role="status"></div>
     </article>
   </section>

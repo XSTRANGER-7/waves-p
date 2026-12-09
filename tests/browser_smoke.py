@@ -36,6 +36,7 @@ with sync_playwright() as playwright:
     expect(page.locator("#research-result")).to_contain_text("User-supplied CSV")
     page.locator("[data-scenario=poison]").click()
     page.locator("#shock-result").get_by_text("blocked", exact=True).wait_for()
+    expect(page.locator("#positions input").first).to_have_value("10000")
     page.get_by_role("button", name="Check and save allocation").click()
     page.get_by_text("Allocation saved.", exact=True).wait_for()
     page.locator("#positions input").first.fill("50000")

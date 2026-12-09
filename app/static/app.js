@@ -336,6 +336,9 @@ $('logout').onclick = async () => {
 };
 
 async function start() {
+  const portfolioControls = [$('add-position'), $('rebalance'), $('mark-portfolio'),
+    $('risk-form').querySelector('button[type="submit"]')];
+  for (const control of portfolioControls) control.disabled = true;
   try {
     const state = await api('status');
     universe = state.universe;
@@ -353,6 +356,7 @@ async function start() {
         $('shock-pct').value = portfolio.shock_pct;
         for (const row of portfolio.positions) addPosition(row.symbol, row.amount);
       } else addPosition('RELIANCE', 10000);
+      for (const control of portfolioControls) control.disabled = false;
     } catch (error) { failure($('risk-result'), error); }
     await loadLedger();
   } catch (error) { $('status').textContent = error.message; }
