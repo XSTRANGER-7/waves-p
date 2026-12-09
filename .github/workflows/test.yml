@@ -53,20 +53,31 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - name: Build and smoke-test release image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build -t "$image:$GITHUB_SHA" -t "$image:main" .
+          container=$(docker run --rm -d -p 127.0.0.1:8766:8000 "$image:$GITHUB_SHA")
+          trap 'docker stop "$container" || true' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8766/healthz
+          docker save "$image:$GITHUB_SHA" | gzip -1 > clarivest-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clarivest-image-${{ github.sha }}
+          path: clarivest-image.tar.gz
+          compression-level: 0
+          if-no-files-found: error
       - name: Publish tested image to GitHub Container Registry
+        if: vars.ENABLE_GHCR == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build -t "$image:$GITHUB_SHA" -t "$image:main" .
-          container=$(docker run --rm -d -p 127.0.0.1:8766:8000 "$image:$GITHUB_SHA")
-          trap 'docker stop "$container" || true' EXIT
-          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8766/healthz
           docker push "$image:$GITHUB_SHA"
           docker push "$image:main"
       - name: Trigger configured private deployment
-        if: vars.ENABLE_DEPLOYMENT == 'true'
+        if: vars.ENABLE_GHCR == 'true' && vars.ENABLE_DEPLOYMENT == 'true'
         env:
           DEPLOY_HOOK: ${{ secrets.DEPLOY_HOOK }}
         run: |

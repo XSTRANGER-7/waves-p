@@ -20,7 +20,7 @@ The [participant handbook](https://drive.google.com/file/d/1caV3fVVlWljsTO3dkNNh
 2. Added independent filing checks, prompt isolation and market-data attribution.
 3. Added independent agent debate, chronological calibration, accounts and hardened forecast persistence.
 4. Added reported/hypothetical shock workflows, price-marked paper bookkeeping and bilingual UI.
-5. Added acceptance tests, browser verification and CI image publication. Deployment and live data acceptance are tracked in the [test record](TEST_REPORT.md).
+5. Added acceptance tests, browser verification and CI release image artifacts and optional registry publication. Deployment and live data acceptance are tracked in the [test record](TEST_REPORT.md).
 
 ## Boundaries to close for public or judged acceptance
 
