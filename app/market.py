@@ -1,4 +1,4 @@
-import os, math, re
+import os, math
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 import httpx
@@ -19,11 +19,14 @@ def safe_url(s):
 
 def normalize_bars(items):
     out={}
+    if not isinstance(items, list):
+        return []
     for item in items:
         try:
             date=str(item['date'])[:10]; datetime.strptime(date,'%Y-%m-%d')
             close=float(item['close'])
-            if math.isfinite(close) and close>0: out[date]=close
+            if math.isfinite(close) and close>0 and date <= datetime.now(timezone.utc).date().isoformat():
+                out[date]=close
         except (ValueError,TypeError,KeyError,OverflowError): continue
     return [{'date':k,'close':v} for k,v in sorted(out.items())]
 

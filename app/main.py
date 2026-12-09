@@ -1,6 +1,6 @@
 import os,sqlite3,json,secrets,hashlib
 from pathlib import Path
-from datetime import datetime,timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 from dotenv import load_dotenv
 from fastapi import FastAPI,Request,Response,HTTPException
@@ -100,6 +100,11 @@ def run(inp:ResearchInput,request:Request,response:Response):
     if not permitted:
         raise HTTPException(429, 'Research limit reached. Retry later.')
     result=research(symbol, inp.claim, Provider(), inp.primary_url, inp.locator);f=result['forecast']
+    if f and not 0 <= (datetime.now(timezone.utc).date() - date.fromisoformat(f['as_of'])).days <= 7:
+        result['historical_estimate'] = result.pop('forecast')
+        result['forecast'] = None
+        result['forecast_message'] = 'A dated estimate is available, but current forecast issuance requires recent closes.'
+        f = None
     result['explanation'] = explanation(result['verification']['status'], f is not None, inp.language)
     if f:
         key=secrets.token_hex(12);created=datetime.now(timezone.utc).isoformat()
@@ -131,7 +136,15 @@ def evaluate(request:Request,response:Response):
             if sym not in cache:cache[sym]=p.history(sym)
             s={x['date']:x['close'] for x in cache[sym]['bars']};dates=sorted(d for d in s.keys()&b.keys() if d>f['as_of'])
             if len(dates)<f['horizon_sessions'] or f['as_of'] not in s or f['as_of'] not in b:continue
-            end=dates[f['horizon_sessions']-1];y=int(s[end]/f['stock_start']>b[end]/f['index_start']);out={'date':end,'outperformed':bool(y),'brier':round((f['probability']-y)**2,5)}
+            end=dates[f['horizon_sessions']-1]
+            if end < r['created'][:10]:
+                continue
+            stock_return = s[end] / s[f['as_of']] - 1
+            benchmark_return = b[end] / b[f['as_of']] - 1
+            y = int(stock_return > benchmark_return)
+            out = {'date': end, 'outperformed': bool(y), 'brier': round((f['probability'] - y)**2, 5),
+                   'stock_return': round(stock_return, 6), 'benchmark_return': round(benchmark_return, 6),
+                   'anchor_revised': f['stock_start'] != s[f['as_of']] or f['index_start'] != b[f['as_of']]}
             with db() as c:
                 changed = c.execute('UPDATE forecasts SET outcome=? WHERE id=? AND owner=? AND outcome IS NULL',(json.dumps(out),r['id'],who))
                 count += changed.rowcount

@@ -5,7 +5,7 @@ from app.engine import forecast,sanitize_docs,check_claim,risk,research
 from app.market import normalize_bars,DataUnavailable,Provider
 from app.main import app
 
-def bars(factor=1.001,n=1000):return [{'date':str(date(2020,1,1)+timedelta(days=i)),'close':100*factor**i} for i in range(n)]
+def bars(factor=1.001,n=1000):return [{'date':str(date.today()+timedelta(days=i-n+1)),'close':100*factor**i} for i in range(n)]
 def series(factor=1.001):return {'bars':bars(factor),'source_url':'https://example.com/history','provider':'TEST FIXTURE','kind':'test','as_of':'test','fetched_at':'test'}
 def doc(passage,kind='filing'):return {'url':'https://example.com/filing','passage':passage,'type':kind,'source_checked':True,'title':'Test source','published_at':'2020-01-01'}
 class Fixture:
@@ -44,7 +44,7 @@ def test_cross_origin(client):assert client.post('/api/research',headers={'Origi
 
 def test_forecast_ledger_isolated(client,monkeypatch):
  import app.main as m
- monkeypatch.setattr(m,'Provider',Fixture);client.get('/api/forecasts');r=client.post('/api/research',json={'symbol':'TCS'});assert r.status_code==200;assert len(client.get('/api/forecasts').json())==1;assert TestClient(app).get('/api/forecasts').json()==[]
+ monkeypatch.setattr(m,'Provider',Fixture);client.get('/api/forecasts');r=client.post('/api/research',json={'symbol':'TCS'});assert r.status_code==200;assert r.json()['forecast_id']==client.post('/api/research',json={'symbol':'TCS'}).json()['forecast_id'];assert len(client.get('/api/forecasts').json())==1;assert TestClient(app).get('/api/forecasts').json()==[]
 
 def test_gateway_quote_provenance(monkeypatch):
  monkeypatch.setenv('MARKET_PROVIDER','gateway');monkeypatch.setenv('MARKET_DATA_PERMISSION','licensed');p=Provider();monkeypatch.setattr(p,'gateway',lambda *a:{'price':123.45,'as_of':'2026-12-09T15:29:00+05:30','source_url':'https://example.com/quote','kind':'test fixture'});assert p.quote('TCS')['price']==123.45

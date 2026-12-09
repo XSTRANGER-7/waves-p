@@ -110,6 +110,10 @@ function renderResearch(result, target) {
         estimate.append(paragraph(row.count + ' holdout windows · estimated ' +
           pct(row.mean_probability) + ' · observed ' + pct(row.observed_frequency), 'muted'));
       }
+    } else if (result.historical_estimate) {
+      estimate.append(paragraph(result.forecast_message),
+        paragraph('Dated estimate through ' + result.historical_estimate.as_of + ' · ' +
+          pct(result.historical_estimate.probability)));
     } else estimate.append(paragraph('Insufficient eligible history for this estimate.'));
     target.append(append(make('div', undefined, 'result-grid'), market, estimate));
   } else {
