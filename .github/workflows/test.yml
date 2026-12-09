@@ -1,13 +1,66 @@
-name: Tests
-on: [push, pull_request]
+name: Verify and release
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
 jobs:
-  core:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements-dev.txt
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest -q
       - run: node --check app/static/app.js
+      - run: python -m playwright install --with-deps chromium
+      - name: Browser end to end
+        env:
+          DATABASE_PATH: ${{ runner.temp }}/clarivest-browser.sqlite3
+          MARKET_PROVIDER: disabled
+        run: |
+          python -m uvicorn app.main:app --port 8765 > browser-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8765/healthz
+          python tests/browser_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-verification
+          path: |
+            browser-output/
+            browser-server.log
+          if-no-files-found: ignore
+      - run: docker build -t clarivest-test .
+
+  release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish tested image to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$image:$GITHUB_SHA" -t "$image:main" .
+          docker push "$image:$GITHUB_SHA"
+          docker push "$image:main"
+      - name: Trigger configured private deployment
+        if: vars.ENABLE_DEPLOYMENT == 'true'
+        env:
+          DEPLOY_HOOK: ${{ secrets.DEPLOY_HOOK }}
+        run: |
+          test -n "$DEPLOY_HOOK"
+          curl --fail --silent --show-error --max-time 30 --output /dev/null --request POST "$DEPLOY_HOOK"
+
