@@ -24,6 +24,16 @@ with sync_playwright() as playwright:
     page.locator("#research-result").get_by_text("unverified", exact=True).wait_for()
     page.locator('#research-result [lang="hi"]').first.wait_for()
     page.locator("#research-result").get_by_text("MARKET DATA UNAVAILABLE", exact=True).wait_for()
+    page.locator("#rbi-example").click()
+    expect(page.locator("#research-source")).to_have_value(
+        "https://www.rbi.org.in/scripts/bs_pressreleasedisplay.aspx/BS_PressReleaseDisplay.aspx?prid=64116")
+    page.locator("#research-source").fill("")
+    page.locator("#claim").fill("")
+    page.locator("#research-history").fill(
+        "date,stock_close,nifty_close\n2025-01-01,100,200\n2025-01-02,101,202")
+    page.get_by_role("button", name="Run research").click()
+    expect(page.locator("#research-result")).to_contain_text("IMPORTED CLOSES")
+    expect(page.locator("#research-result")).to_contain_text("User-supplied CSV")
     page.locator("[data-scenario=poison]").click()
     page.locator("#shock-result").get_by_text("blocked", exact=True).wait_for()
     page.get_by_role("button", name="Check and save allocation").click()

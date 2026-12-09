@@ -33,9 +33,19 @@ async function api(path, data) {
   const options = data === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   };
-  const response = await fetch('/api/' + path, options);
-  const payload = await response.json();
-  if (!response.ok) throw Error(typeof payload.detail === 'string' ? payload.detail : 'Check the submitted values.');
+  let response;
+  try {
+    response = await fetch('/api/' + path, options);
+  } catch {
+    throw Error('Clarivest is unreachable. Check your connection and try again.');
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload) {
+    throw Error(payload && typeof payload.detail === 'string'
+      ? payload.detail
+      : response.status === 422 ? 'Check the submitted values.'
+        : 'Clarivest could not finish this request. Please try again.');
+  }
   return payload;
 }
 function options(select, values) {
@@ -75,7 +85,7 @@ function renderResearch(result, target) {
   if (result.quote) {
     append(verification, paragraph('Latest available quote ' + money(result.quote.price)),
       paragraph(result.quote.as_of + ' · ' + result.quote.kind), source(result.quote.source_url));
-  } else if (result.quote_error) verification.append(paragraph(result.quote_error, 'muted'));
+  } else if (result.quote_error && result.market) verification.append(paragraph(result.quote_error, 'muted'));
   target.replaceChildren(verification);
 
   if (result.scenario) {
@@ -94,10 +104,11 @@ function renderResearch(result, target) {
   }
 
   if (result.market) {
-    const market = card('ADJUSTED CLOSE');
+    const market = card(result.imported_history ? 'IMPORTED CLOSES' : 'ADJUSTED CLOSE');
     append(market, make('div', money(result.market.last_close), 'metric'),
       paragraph(result.market.as_of + ' · ' + result.market.provider),
-      chart(result.market.series), source(result.market.source_url));
+      chart(result.market.series));
+    if (result.market.source_url) market.append(source(result.market.source_url));
     const estimate = card('20-SESSION FORECAST');
     const forecast = result.forecast;
     if (forecast) {
@@ -113,11 +124,14 @@ function renderResearch(result, target) {
     } else if (result.historical_estimate) {
       estimate.append(paragraph(result.forecast_message),
         paragraph('Dated estimate through ' + result.historical_estimate.as_of + ' · ' +
-          pct(result.historical_estimate.probability)));
+          pct(result.historical_estimate.probability)),
+        paragraph('Holdout Brier ' + result.historical_estimate.holdout_brier + ' / baseline ' +
+          result.historical_estimate.baseline_brier),
+        paragraph(result.historical_estimate.method, 'muted'));
     } else estimate.append(paragraph('Insufficient eligible history for this estimate.'));
     target.append(append(make('div', undefined, 'result-grid'), market, estimate));
   } else {
-    target.append(append(card('MARKET DATA UNAVAILABLE'), paragraph(result.market_error, 'error')));
+    target.append(append(card('MARKET DATA UNAVAILABLE'), paragraph('Price-based results require a connected feed or imported closing prices. Official-source verification and paper risk checks are available.', 'muted')));
   }
 
   const agents = card('ANALYST DESK');
@@ -168,8 +182,18 @@ async function investigate(target, button, route, details) {
 
 $('research').addEventListener('submit', event => {
   event.preventDefault();
-  investigate($('research-result'), event.submitter, 'research', { claim: $('claim').value });
+  investigate($('research-result'), event.submitter, 'research', {
+    claim: $('claim').value, primary_url: $('research-source').value,
+    locator: $('research-locator').value, history_csv: $('research-history').value,
+  });
 });
+$('rbi-example').onclick = () => {
+  $('claim').value = 'Accordingly, the MPC voted to increase the policy repo rate by 50 basis points to 6.00 per cent.';
+  $('research-source').value = 'https://www.rbi.org.in/scripts/bs_pressreleasedisplay.aspx/BS_PressReleaseDisplay.aspx?prid=64116';
+  $('research-locator').value = '';
+  $('research-source').closest('details').open = true;
+  $('claim').focus();
+};
 $('shock-form').addEventListener('submit', event => {
   event.preventDefault();
   investigate($('shock-result'), event.submitter, 'shock', {

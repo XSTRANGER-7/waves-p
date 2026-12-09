@@ -29,6 +29,17 @@
           <label for="symbol">NSE company</label><select id="symbol" required><option>RELIANCE</option></select>
           <label for="claim">Market claim <span class="muted">(optional)</span></label>
           <textarea id="claim" maxlength="4000" rows="4" placeholder="Paste a tip, headline or filing excerpt."></textarea>
+          <details>
+            <summary>Add an official source or price history</summary>
+            <label for="research-source">Official PDF or RBI press release URL</label>
+            <input type="url" id="research-source" maxlength="2048">
+            <label for="research-locator">Page for a PDF</label>
+            <input id="research-locator" maxlength="120" placeholder="Page 1">
+            <label for="research-history">Closing prices CSV (optional)</label>
+            <p>Use date,stock_close,nifty_close with matching closing dates. Use adjusted stock closes for estimates.</p>
+            <textarea id="research-history" maxlength="65000" rows="4" placeholder="date,stock_close,nifty_close"></textarea>
+          </details>
+          <button id="rbi-example" class="pill outline" type="button">Try an official RBI example</button>
           <label for="language">Explanation language</label>
           <select id="language"><option value="en">English</option><option value="hi" lang="hi">हिन्दी</option></select>
           <button class="pill dark" type="submit">Run research <span aria-hidden="true">↗</span></button>

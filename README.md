@@ -1,5 +1,9 @@
 # Clarivest
 
+The Research Desk can verify an exact sentence from a supported official filing or RBI release. Use **Try an official RBI example** and **Run research** to try this without a connected market feed.
+
+To chart closing prices you are permitted to use, paste a CSV with the header `date,stock_close,nifty_close` under **Add an official source or price history**. Use matching sessions and adjusted stock closes in INR. The chart requires at least two dates. A calibrated estimate requires several years of aligned prices and enough matching observations. Imports are labelled as user-supplied and processed for the current request. The connected market feed supplies live quotes and the forecast ledger.
+
 An evidence-first research desk for Indian equities. Check a market claim against its source, follow independent analyst rounds, compare a 20-session forecast to Nifty 50, and stress-test a paper portfolio. English and Hindi explanations are available in the research and Shock Lab results.
 
 **Release status:** The application ships with market access disabled. A permitted market and disclosure provider, a permitted model endpoint, and a deployment target are required for the live acceptance run. See the [acceptance matrix](docs/IMPLEMENTATION.md) and [test record](docs/TEST_REPORT.md).

@@ -11,6 +11,7 @@ from .market import Provider,UNIVERSE,DataUnavailable
 from .engine import research,risk
 from . import accounts, paper
 from .shock import scenario
+from .imported_history import ImportedHistory
 from contextlib import asynccontextmanager, closing, contextmanager
 load_dotenv()
 @asynccontextmanager
@@ -91,15 +92,31 @@ def index():return FileResponse(BASE/'static'/'index.html')
 def status(request:Request,response:Response):
     if os.getenv('REQUIRE_ACCOUNT', '').lower() != 'true': owner(request,response)
     p=Provider();return {'provider':p.mode,'permission':p.permission,'universe':UNIVERSE,'note':'Education only. No real trades. Data freshness depends on provider.'}
+class DeskInput(ResearchInput):
+    history_csv: str = Field(default='', max_length=65000)
+
+
 @app.post('/api/research')
-def run(inp:ResearchInput,request:Request,response:Response):
+def run(inp:DeskInput,request:Request,response:Response):
     who=owner(request,response);symbol=inp.symbol.upper()
     if symbol not in UNIVERSE:raise HTTPException(422,'Unsupported symbol')
     with db() as connection:
         permitted = accounts.reserve(connection, 'research:' + (request.client.host if request.client else 'unknown'), 24, 600)
     if not permitted:
         raise HTTPException(429, 'Research limit reached. Retry later.')
-    result=research(symbol, inp.claim, Provider(), inp.primary_url, inp.locator);f=result['forecast']
+    try:
+        source = ImportedHistory(inp.history_csv) if inp.history_csv.strip() else Provider()
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    result = research(symbol, inp.claim, source, inp.primary_url, inp.locator)
+    f = result['forecast']
+    if isinstance(source, ImportedHistory):
+        result['imported_history'] = True
+        result['forecast'] = None
+        result['historical_estimate'] = f
+        result['forecast_message'] = 'Estimate from your CSV. The forecast ledger uses the connected market feed.'
+        result['explanation'] = explanation(result['verification']['status'], f is not None, inp.language)
+        return result
     if f and not 0 <= (datetime.now(timezone.utc).date() - date.fromisoformat(f['as_of'])).days <= 7:
         result['historical_estimate'] = result.pop('forecast')
         result['forecast'] = None

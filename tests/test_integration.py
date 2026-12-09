@@ -7,6 +7,25 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+def test_research_import_is_request_scoped(account_client):
+    assert account_client.post("/api/account/register", json={"username": "importer",
+        "password": "fixture-only-password"}).status_code == 200
+    start = date.today() - timedelta(days=800)
+    rows = ["date,stock_close,nifty_close"]
+    for i in range(800):
+        rows.append(f"{start + timedelta(days=i)},{100 + i / 4},{100 + i / 10}")
+    result = account_client.post("/api/research", json={"symbol": "TCS", "history_csv": "\n".join(rows)})
+    assert result.status_code == 200
+    payload = result.json()
+    assert payload["imported_history"] and len(payload["market"]["series"]) == 90
+    assert payload["historical_estimate"]["holdout_windows"] > 0
+    assert payload["quote"] is None and payload["forecast"] is None
+    assert account_client.get("/api/forecasts").json() == []
+    invalid = account_client.post("/api/research", json={"symbol": "TCS",
+        "history_csv": "date,stock_close,nifty_close\n2025-01-01,nan,101"})
+    assert invalid.status_code == 422 and "CSV row 2" in invalid.json()["detail"]
+
+
 @pytest.fixture
 def account_client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "accounts.sqlite3"))

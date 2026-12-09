@@ -60,8 +60,9 @@ def research(symbol, claim, provider, primary_url='', locator=''):
     verification = check_claim(claim, docs)
     result={'symbol':symbol,'verification':verification,'evidence':docs,'quarantine':blocked,'coverage':note,'forecast':None,'market':None,'agents':[],'llm_status':'not run','quote':None}
     try:
-        stock=provider.history(symbol);index=provider.history('NIFTY50');f=forecast(stock,index)
+        stock=provider.history(symbol)
         result['market']={k:v for k,v in stock.items() if k!='bars'};result['market']['last_close']=stock['bars'][-1]['close'];result['market']['series']=stock['bars'][-90:]
+        index=provider.history('NIFTY50');f=forecast(stock,index)
         if f:
             f['stock_source'] = stock['source_url']
             f['benchmark_source'] = index['source_url']
