@@ -4,7 +4,8 @@ import io
 import os
 import re
 import unicodedata
-from urllib.parse import urlsplit
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from pypdf import PdfReader
@@ -30,39 +31,87 @@ def has_instruction(value):
     return bool(INJECTION.search(normalized(value)))
 
 
-def filing_matches(item):
-    """Return independent source metadata only if the exact excerpt appears at its locator."""
-    url = item["url"]
-    loc = PAGE.fullmatch(item["locator"].strip())
+class PressReleaseText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.paragraphs = []
+        self.current = None
+        self.suppressed = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag in ('script', 'style', 'template') or 'hidden' in attributes or attributes.get('aria-hidden') == 'true':
+            self.suppressed = tag
+        if tag == 'p' and self.suppressed is None:
+            self.current = []
+
+    def handle_endtag(self, tag):
+        if self.suppressed == tag:
+            self.suppressed = None
+        if tag == 'p' and self.current is not None:
+            self.paragraphs.append(' '.join(''.join(self.current).split()))
+            self.current = None
+
+    def handle_data(self, data):
+        if self.suppressed is None and self.current is not None:
+            self.current.append(data)
+
+
+def official_kind(url):
     parts = urlsplit(url)
     trusted = EXCHANGES | {host.strip().lower() for host in
                            os.getenv("OFFICIAL_FILING_HOSTS", "").split(",") if host.strip()}
-    if (not loc or parts.hostname not in trusted or parts.port not in (None, 443)
-            or not parts.path.lower().endswith(".pdf")):
+    if (parts.scheme != 'https' or parts.username or parts.password or parts.port not in (None, 443)
+            or not parts.hostname or any(ch.isspace() or ch in chr(92) for ch in url)):
+        return None
+    if parts.hostname in trusted and parts.path.lower().endswith('.pdf'):
+        return 'pdf'
+    if (parts.hostname in ('rbi.org.in', 'www.rbi.org.in')
+            and parts.path.lower().startswith('/scripts/')
+            and parts.path.lower().endswith('/bs_pressreleasedisplay.aspx')
+            and re.fullmatch(r'[0-9]{4,8}', parse_qs(parts.query).get('prid', [''])[0])):
+        return 'html'
+    return None
+
+
+def filing_matches(item):
+    """Return independent source metadata only if the exact excerpt appears at its locator."""
+    url = item["url"]
+    kind = official_kind(url)
+    loc = PAGE.fullmatch(item["locator"].strip())
+    if kind is None or (kind == 'pdf' and not loc):
         return None
     try:
         with httpx.Client(timeout=6, follow_redirects=False, trust_env=False) as client:
             with client.stream("GET", url) as response:
                 response.raise_for_status()
-                if "application/pdf" not in response.headers.get("content-type", "").lower():
+                expected = 'application/pdf' if kind == 'pdf' else 'text/html'
+                if expected not in response.headers.get("content-type", "").lower():
                     return None
                 data = bytearray()
                 for chunk in response.iter_bytes():
                     data.extend(chunk)
                     if len(data) > MAX_DOCUMENT_BYTES:
                         return None
-        if not data.startswith(b"%PDF-"):
+        passage = " ".join(item["passage"].split())
+        if len(passage) < 25:
             return None
-        doc = PdfReader(io.BytesIO(data))
-        number = int(loc[1])
-        if number > len(doc.pages):
+        if kind == 'pdf':
+            if not data.startswith(b"%PDF-"):
+                return None
+            doc = PdfReader(io.BytesIO(data))
+            number = int(loc[1])
+            if number > len(doc.pages):
+                return None
+            sources = [" ".join(doc.pages[number - 1].extract_text().split())]
+        else:
+            parser = PressReleaseText()
+            parser.feed(data.decode("utf-8", errors="replace"))
+            sources = parser.paragraphs
+        if not any(passage in text and not has_instruction(text) for text in sources):
             return None
-        source = " ".join(doc.pages[number - 1].extract_text().split())
     except Exception:
         # Retrieval and parsing are an external trust boundary. Fail closed.
         return None
-    passage = " ".join(item["passage"].split())
-    if len(passage) < 25 or passage not in source:
-        return None
-    return {"document_sha256": hashlib.sha256(data).hexdigest(), "source_checked": True}
-
+    return {"document_sha256": hashlib.sha256(data).hexdigest(), "source_checked": True,
+            "source_format": kind}

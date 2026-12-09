@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from urllib.parse import urlsplit
 from .market import DataUnavailable, UNIVERSE, safe_url
-from .evidence import has_instruction
+from .evidence import filing_matches, has_instruction, official_kind
 from .agents import debate
 from .quant import forecast
 
@@ -40,8 +40,24 @@ def check_claim(claim,docs):
     hits=[x['id'] for x in docs if x.get('source_checked') is True and x.get('type') in ('official','filing') and len(text)>=25 and any(text==normalize(s) for s in re.split(r'(?<=[.!?])\s+|\n',x['passage']))]
     return {'status':'source_match' if hits else 'unverified','reason':'Exact attributed source sentence found; inspect context, date and authenticity.' if hits else ('Promotional language detected; no exact official source match.' if HYPE.search(claim) else 'No exact official source match. Not evidence of falsity.'),'evidence_ids':hits}
 
-def research(symbol,claim,provider):
-    raw,note=provider.documents(symbol);docs,blocked=sanitize_docs(raw);verification=check_claim(claim,docs)
+def research(symbol, claim, provider, primary_url='', locator=''):
+    raw, note = provider.documents(symbol)
+    if claim and safe_url(primary_url) and not has_instruction(claim):
+        kind = official_kind(primary_url)
+        if kind:
+            item = {'url': primary_url, 'passage': claim.strip(), 'type': 'official',
+                    'title': 'Submitted primary source', 'publisher': urlsplit(primary_url).hostname,
+                    'locator': locator if kind == 'pdf' else 'Press release paragraph'}
+            checked = filing_matches(item)
+            if checked:
+                raw = [{**item, **checked}, *raw]
+            else:
+                note += ' The submitted source passage could not be verified.'
+        else:
+            note += ' The submitted URL is outside the configured primary sources.'
+    docs, blocked = sanitize_docs(raw)
+    docs = list({item['id']: item for item in reversed(docs)}.values())[::-1]
+    verification = check_claim(claim, docs)
     result={'symbol':symbol,'verification':verification,'evidence':docs,'quarantine':blocked,'coverage':note,'forecast':None,'market':None,'agents':[],'llm_status':'not run','quote':None}
     try:
         stock=provider.history(symbol);index=provider.history('NIFTY50');f=forecast(stock,index)

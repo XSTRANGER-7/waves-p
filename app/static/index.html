@@ -51,6 +51,8 @@
     </div>
     <article class="card"><form id="shock-form">
       <label for="shock-claim">Event or claim</label><textarea id="shock-claim" rows="2" maxlength="4000"></textarea>
+      <label for="shock-source">Official PDF or RBI press release URL (optional)</label><input type="url" id="shock-source" maxlength="2048">
+      <label for="shock-locator">PDF page (optional, e.g. Page 1)</label><input id="shock-locator" maxlength="120">
       <label for="shock-mode">Scenario type</label><select id="shock-mode"><option value="reported">Reported event</option><option value="hypothetical">Hypothetical market move</option></select>
       <label for="market-move">Assumed Nifty 50 move (%)</label><input type="number" id="market-move" min="-25" max="25" step=".1" value="-2" required>
       <button type="submit" class="pill dark">Run scenario ↗</button>

@@ -136,7 +136,7 @@ function renderResearch(result, target) {
     const entry = append(make('div', undefined, 'entry'), make('strong', evidence.title),
       paragraph(evidence.passage),
       paragraph([evidence.publisher, evidence.published_at, evidence.locator, evidence.id].filter(Boolean).join(' · '), 'muted'),
-      paragraph(evidence.source_checked ? 'Passage checked against primary PDF' : 'Provider attribution pending independent verification'),
+      paragraph(evidence.source_checked ? 'Passage checked against primary source' : 'Provider attribution pending independent verification'),
       source(evidence.url));
     if (evidence.research_signal) entry.append(paragraph(evidence.research_signal, 'muted'));
     if (evidence.document_sha256) entry.append(paragraph('SHA-256 ' + evidence.document_sha256, 'muted'));
@@ -168,7 +168,7 @@ $('research').addEventListener('submit', event => {
 $('shock-form').addEventListener('submit', event => {
   event.preventDefault();
   investigate($('shock-result'), event.submitter, 'shock', {
-    claim: $('shock-claim').value, mode: $('shock-mode').value, market_move: Number($('market-move').value) / 100,
+    claim: $('shock-claim').value, primary_url: $('shock-source').value, locator: $('shock-locator').value, mode: $('shock-mode').value, market_move: Number($('market-move').value) / 100,
   });
 });
 const examples = {

@@ -58,6 +58,8 @@ class ResearchInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     symbol:str=Field(max_length=20);claim:str=Field(default='',max_length=4000)
     language:Literal['en','hi']='en'
+    primary_url:str=Field(default='',max_length=2048)
+    locator:str=Field(default='',max_length=120)
 class Position(BaseModel):
     symbol:str;amount:float=Field(ge=0,le=1e9,allow_inf_nan=False)
 class RiskInput(BaseModel):
@@ -76,7 +78,7 @@ def run(inp:ResearchInput,request:Request,response:Response):
         permitted = accounts.reserve(connection, 'research:' + (request.client.host if request.client else 'unknown'), 24, 600)
     if not permitted:
         raise HTTPException(429, 'Research limit reached. Retry later.')
-    result=research(symbol,inp.claim,Provider());f=result['forecast']
+    result=research(symbol, inp.claim, Provider(), inp.primary_url, inp.locator);f=result['forecast']
     result['explanation'] = explanation(result['verification']['status'], f is not None, inp.language)
     if f:
         key=secrets.token_hex(12);created=datetime.now(timezone.utc).isoformat()
@@ -220,7 +222,7 @@ def shock(inp: ShockInput, request: Request, response: Response):
     if not permitted:
         raise HTTPException(429, 'Research limit reached. Retry later.')
     source = Provider()
-    result = research(symbol, inp.claim, source)
+    result = research(symbol, inp.claim, source, inp.primary_url, inp.locator)
     result['scenario'] = scenario(result, source, inp.market_move, inp.mode)
     result['explanation'] = explanation(result['verification']['status'], result['forecast'] is not None, inp.language)
     return result
