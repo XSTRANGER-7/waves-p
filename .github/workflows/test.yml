@@ -57,9 +57,17 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker build -t "$image:$GITHUB_SHA" -t "$image:main" .
-          container=$(docker run --rm -d -p 127.0.0.1:8766:8000 "$image:$GITHUB_SHA")
-          trap 'docker stop "$container" || true' EXIT
-          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8766/healthz
+          container=$(docker run --rm -d "$image:$GITHUB_SHA")
+          trap 'docker logs "$container" || true; docker stop --time 3 "$container" || true' EXIT
+          healthy=0
+          for attempt in $(seq 1 15); do
+            if docker exec "$container" python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).read().decode())"; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          test "$healthy" = 1
           docker save "$image:$GITHUB_SHA" | gzip -1 > clarivest-image.tar.gz
       - uses: actions/upload-artifact@v4
         with:
