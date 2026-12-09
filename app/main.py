@@ -9,15 +9,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field,ConfigDict
 from .market import Provider,UNIVERSE,DataUnavailable
 from .engine import research,risk,forecast
-from . import accounts
+from . import accounts, paper
+from .shock import scenario
+from contextlib import closing, contextmanager
 load_dotenv()
 app=FastAPI(title='Clarivest',version='0.1.0')
 BASE=Path(__file__).parent
 app.mount('/assets',StaticFiles(directory=BASE/'static'),name='assets')
 
+@contextmanager
 def db():
     c=sqlite3.connect(os.getenv('DATABASE_PATH','clarivest.sqlite3'),timeout=10);c.row_factory=sqlite3.Row
-    c.execute('PRAGMA journal_mode=WAL');c.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, owner TEXT, symbol TEXT, created TEXT, payload TEXT, outcome TEXT)');c.execute('CREATE TABLE IF NOT EXISTS portfolios (owner TEXT PRIMARY KEY, payload TEXT)');accounts.initialize(c);return c
+    c.execute('PRAGMA journal_mode=WAL');c.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, owner TEXT, symbol TEXT, created TEXT, payload TEXT, outcome TEXT)');c.execute('CREATE TABLE IF NOT EXISTS portfolios (owner TEXT PRIMARY KEY, payload TEXT)');accounts.initialize(c)
+    c.execute('CREATE TABLE IF NOT EXISTS paper_books (owner TEXT PRIMARY KEY, version INTEGER, payload TEXT)')
+    c.execute('CREATE TABLE IF NOT EXISTS paper_events (owner TEXT, version INTEGER, created TEXT, payload TEXT, PRIMARY KEY(owner, version))')
+    with closing(c), c:
+        yield c
 
 def owner(request,response):
     with db() as connection:
@@ -49,6 +56,7 @@ async def guard(request,call_next):
 class ResearchInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     symbol:str=Field(max_length=20);claim:str=Field(default='',max_length=4000)
+    language:Literal['en','hi']='en'
 class Position(BaseModel):
     symbol:str;amount:float=Field(ge=0,le=1e9,allow_inf_nan=False)
 class RiskInput(BaseModel):
@@ -68,6 +76,7 @@ def run(inp:ResearchInput,request:Request,response:Response):
     if not permitted:
         raise HTTPException(429, 'Research limit reached. Retry later.')
     result=research(symbol,inp.claim,Provider());f=result['forecast']
+    result['explanation'] = explanation(result['verification']['status'], f is not None, inp.language)
     if f:
         key=secrets.token_hex(12);created=datetime.now(timezone.utc).isoformat()
         with db() as c:c.execute('INSERT INTO forecasts VALUES (?,?,?,?,?,NULL)',(key,who,symbol,created,json.dumps(f)))
@@ -168,3 +177,112 @@ def logout(request: Request, response: Response):
     response.delete_cookie(accounts.ACCOUNT_COOKIE, httponly=True, samesite='strict',
                            secure=os.getenv('COOKIE_SECURE', '').lower() == 'true')
     return {'username': None}
+
+
+def explanation(status, has_forecast, language):
+    if language == 'hi':
+        claim = {'none': '??? ???? ???? ???? ????', 'blocked': '??????? ????????? ???? ???? ??? ??? ????',
+                 'unverified': '???? ?? ???????? ????? ??? ????? ????? ???? ?????',
+                 'source_match': '???? ?? ????? ??? ????????? ??? ????? ?????? ?? ????? ??????'}[status]
+        quant = ('?????? ???? 20 ???????? ?????? ??? ?????? 50 ?? ????? ???????? ?? ??????? ?????? ???'
+                 if has_forecast else '???????? ???????? ????? ?????? ?????? ???? ???')
+    else:
+        claim = {'none': 'No claim was submitted.', 'blocked': 'The claim was quarantined.',
+                 'unverified': 'A checked primary source did not match the claim.',
+                 'source_match': 'The sentence appears in a checked filing. Review its context and date.'}[status]
+        quant = ('The estimate concerns performance relative to Nifty 50 over the next 20 trading sessions.'
+                 if has_forecast else 'A forecast requires enough eligible price history.')
+    return {'language': language, 'claim': claim, 'forecast': quant}
+
+
+class ShockInput(ResearchInput):
+    mode: Literal['hypothetical', 'reported'] = 'reported'
+    market_move: float = Field(default=0, ge=-.25, le=.25, allow_inf_nan=False)
+
+
+@app.post('/api/shock')
+def shock(inp: ShockInput, request: Request, response: Response):
+    owner(request, response)
+    symbol = inp.symbol.upper()
+    if symbol not in UNIVERSE:
+        raise HTTPException(422, 'Unsupported symbol')
+    with db() as c:
+        permitted = accounts.reserve(c, 'research:' + (request.client.host if request.client else 'unknown'), 24, 600)
+    if not permitted:
+        raise HTTPException(429, 'Research limit reached. Retry later.')
+    source = Provider()
+    result = research(symbol, inp.claim, source)
+    result['scenario'] = scenario(result, source, inp.market_move, inp.mode)
+    result['explanation'] = explanation(result['verification']['status'], result['forecast'] is not None, inp.language)
+    return result
+
+
+class Target(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    symbol: str
+    weight: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
+class Rebalance(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    initial_capital: float = Field(gt=0, le=1e9, allow_inf_nan=False)
+    positions: list[Target] = Field(max_length=12)
+    shock_sector: str = 'Financials'
+    shock_pct: float = Field(default=20, ge=0, le=100, allow_inf_nan=False)
+
+
+def paper_book(who):
+    with db() as c:
+        row = c.execute('SELECT payload FROM paper_books WHERE owner=?', (who,)).fetchone()
+    return json.loads(row['payload']) if row else None
+
+
+@app.post('/api/paper/rebalance')
+def rebalance(inp: Rebalance, request: Request, response: Response):
+    who = owner(request, response)
+    book = paper_book(who)
+    try:
+        assessment, updated = paper.rebalance(book, Provider(), inp.initial_capital,
+                                             [row.model_dump() for row in inp.positions],
+                                             inp.shock_sector, inp.shock_pct)
+    except DataUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if updated:
+        payload = json.dumps(updated)
+        created = datetime.now(timezone.utc).isoformat()
+        try:
+            with db() as c:
+                if book:
+                    changed = c.execute('UPDATE paper_books SET version=?,payload=? WHERE owner=? AND version=?',
+                                        (updated['version'], payload, who, book['version']))
+                    if not changed.rowcount:
+                        raise HTTPException(409, 'Portfolio changed. Refresh and retry.')
+                else:
+                    c.execute('INSERT INTO paper_books VALUES (?,?,?)', (who, updated['version'], payload))
+                c.execute('INSERT INTO paper_events VALUES (?,?,?,?)', (who, updated['version'], created, payload))
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(409, 'Portfolio changed. Refresh and retry.') from error
+    return {'risk': assessment, 'book': updated}
+
+
+@app.post('/api/paper/mark')
+def mark_portfolio(request: Request, response: Response):
+    who = owner(request, response)
+    book = paper_book(who)
+    if not book:
+        return None
+    try:
+        mark = paper.mark(book, Provider(), {})
+    except DataUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+    if mark['peak'] > book['peak']:
+        book['peak'] = mark['peak']
+        with db() as c:
+            row = c.execute('SELECT payload FROM paper_books WHERE owner=? AND version=?',
+                            (who, book['version'])).fetchone()
+            if row and json.loads(row['payload'])['peak'] < mark['peak']:
+                c.execute('UPDATE paper_books SET payload=? WHERE owner=? AND payload=?',
+                          (json.dumps(book), who, row['payload']))
+    return mark
