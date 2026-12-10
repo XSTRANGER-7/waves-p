@@ -9,3 +9,13 @@
 .account-card{max-width:680px}.account-card #logout{margin-top:12px}.card .entry:last-of-type{border-bottom:0}
 #paper-result{margin-top:16px}.card button[type=submit]{align-self:flex-start}
 @media(max-width:760px){.nav{flex-wrap:wrap;gap:10px}.nav nav{order:3;display:flex;width:100%;gap:14px;flex-wrap:wrap}.hero-bottom{padding-bottom:26px}.input-card{padding:20px}}
+
+
+@font-face {
+  font-family: 'Noto Sans Devanagari';
+  src: url('/assets/fonts/NotoSansDevanagari.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:lang(hi) { font-family: 'Noto Sans Devanagari', sans-serif; }
