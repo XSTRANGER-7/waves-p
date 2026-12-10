@@ -40,6 +40,14 @@ jobs:
               page.goto(URL, timeout=90000, wait_until="domcontentloaded")
               expect(page.locator("#status")).to_contain_text("Provider:", timeout=95000)
               print("LIVE PROVIDER UI:", page.locator("#status").inner_text(), flush=True)
+              for _ in range(25):
+                  asset=c.request.get(URL+"/assets/fonts/NotoSansDevanagari.ttf")
+                  if asset.ok and asset.headers.get("content-type","").startswith(("font/","application/")):
+                      break
+                  page.wait_for_timeout(4000)
+                  page.reload(wait_until="domcontentloaded")
+              else:
+                  raise AssertionError("The live release has not published the Hindi font.")
               page.screenshot(path=OUT/"homepage.jpg", quality=67)
               def post(button, endpoint):
                   with page.expect_response(lambda r: r.url.endswith("/api/" + endpoint) and r.request.method=="POST",timeout=40000) as result:
@@ -55,6 +63,12 @@ jobs:
                   assert r["verification"]["status"]=="unverified"
                   expect(page.locator("#research-result")).to_contain_text("unverified")
                   expect(page.locator('#research-result [lang="hi"]').first).to_be_visible()
+                  assert page.locator('#research-result [lang="hi"]').first.evaluate(
+                      """async el => {
+                          const faces = await document.fonts.load('16px "Noto Sans Devanagari"', el.textContent);
+                          return getComputedStyle(el).fontFamily.includes("Noto Sans Devanagari") &&
+                                 faces.some(face => face.status === "loaded");
+                      }""")
                   if not r.get("quote"):
                       expect(page.locator("#research-result")).to_contain_text("MARKET DATA UNAVAILABLE")
                       assert r.get("forecast") is None
@@ -82,6 +96,7 @@ jobs:
                   r=post(page.get_by_role("button",name="Run research"),"research")
                   assert r["verification"]["status"]=="source_match"
                   expect(page.locator("#research-result")).to_contain_text("Passage checked against primary source")
+                  page.evaluate("document.fonts.ready")
                   page.locator("#research-result").scroll_into_view_if_needed()
                   page.screenshot(path=OUT/"research.jpg", quality=67)
                   page.locator("#claim").fill("")
@@ -142,6 +157,15 @@ jobs:
                   expect(page.locator("#account-status")).to_contain_text("Sign in to keep")
               check("Sign-out, visitor isolation, and account recovery on sign-in",isolation)
           
+              def unavailable_marks():
+                  page.locator("#mark-portfolio").click()
+                  expect(page.locator("#paper-result")).to_contain_text("Save marked targets first.")
+                  with page.expect_response(lambda r: r.url.endswith("/api/paper/rebalance") and r.request.method=="POST") as reply:
+                      page.locator("#rebalance").click()
+                  assert reply.value.status == 503
+                  expect(page.locator("#paper-result")).to_contain_text("Market data is disabled")
+              check("Marked portfolio explains the missing feed",unavailable_marks)
+
               def ledger():
                   expect(page.locator("#ledger-result")).to_contain_text("No stored forecasts yet.")
                   post(page.locator("#evaluate"),"forecasts/evaluate")
