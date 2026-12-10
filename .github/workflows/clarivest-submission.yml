@@ -1,0 +1,196 @@
+name: Clarivest submission verification
+on:
+  push:
+    branches: ['qa/clarivest-submission']
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright && python -m playwright install chromium
+      - name: Exercise deployed site with an isolated test user
+        run: |
+          python -u - <<'PY'
+          import base64, re, secrets
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright, expect
+          
+          URL = "https://clarivest.onrender.com"
+          OUT = Path("live-qa"); OUT.mkdir(exist_ok=True)
+          failures = []
+          def check(name, fn):
+              try:
+                  fn()
+                  print("PASS", name, flush=True)
+              except Exception as exc:
+                  failures.append(name)
+                  print("FAIL", name, str(exc)[:900], flush=True)
+          
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              c = b.new_context(viewport={"width":1440,"height":900})
+              page = c.new_page()
+              errors = []
+              page.on("pageerror", lambda e: errors.append(str(e)))
+              page.goto(URL, timeout=90000, wait_until="domcontentloaded")
+              expect(page.locator("#status")).to_contain_text("Provider:", timeout=95000)
+              print("LIVE PROVIDER UI:", page.locator("#status").inner_text(), flush=True)
+              for _ in range(25):
+                  asset=c.request.get(URL+"/assets/fonts/NotoSansDevanagari.ttf")
+                  if asset.ok and asset.headers.get("content-type","").startswith(("font/","application/")):
+                      break
+                  page.wait_for_timeout(4000)
+                  page.reload(wait_until="domcontentloaded")
+              else:
+                  raise AssertionError("The live release has not published the Hindi font.")
+              page.screenshot(path=OUT/"homepage.jpg", quality=67)
+              def post(button, endpoint):
+                  with page.expect_response(lambda r: r.url.endswith("/api/" + endpoint) and r.request.method=="POST",timeout=40000) as result:
+                      button.click()
+                  assert result.value.ok, f"HTTP {result.value.status}: {result.value.text()[:160]}"
+                  return result.value.json()
+          
+              def research():
+                  page.locator("#symbol").select_option("TCS")
+                  page.locator("#claim").fill("TCS is guaranteed to double next month.")
+                  page.locator("#language").select_option("hi")
+                  r = post(page.get_by_role("button",name="Run research"),"research")
+                  assert r["verification"]["status"]=="unverified"
+                  expect(page.locator("#research-result")).to_contain_text("unverified")
+                  expect(page.locator('#research-result [lang="hi"]').first).to_be_visible()
+                  assert page.locator('#research-result [lang="hi"]').first.evaluate(
+                      """async el => {
+                          const faces = await document.fonts.load('16px "Noto Sans Devanagari"', el.textContent);
+                          return getComputedStyle(el).fontFamily.includes("Noto Sans Devanagari") &&
+                                 faces.some(face => face.status === "loaded");
+                      }""")
+                  if not r.get("quote"):
+                      expect(page.locator("#research-result")).to_contain_text("MARKET DATA UNAVAILABLE")
+                      assert r.get("forecast") is None
+                  print("  quote available",bool(r.get("quote")),"forecast available",bool(r.get("forecast")))
+              check("Research, unsupported claim and Hindi output",research)
+          
+              def shock():
+                  r=post(page.locator('[data-scenario="poison"]'),"shock")
+                  assert r["verification"]["status"]=="blocked"
+                  expect(page.locator("#shock-result")).to_contain_text("quarantined")
+              check("Shock Lab quarantines the poisoned claim",shock)
+          
+              def rbi():
+                  page.locator("#shock-mode").select_option("reported")
+                  page.locator("#shock-source").fill("https://www.rbi.org.in/scripts/bs_pressreleasedisplay.aspx/BS_PressReleaseDisplay.aspx?prid=64116")
+                  page.locator("#shock-claim").fill("Accordingly, the MPC voted to increase the policy repo rate by 50 basis points to 6.00 per cent.")
+                  r=post(page.get_by_role("button",name=re.compile("Run scenario")),"shock")
+                  print("  official verification status:",r["verification"]["status"],flush=True)
+                  assert r["verification"]["status"]=="source_match", "The live RBI sentence did not verify"
+                  expect(page.locator("#shock-result")).to_contain_text("source match")
+              check("Live RBI press release through the reported-event UI",rbi)
+          
+              def imports():
+                  page.locator("#rbi-example").click()
+                  r=post(page.get_by_role("button",name="Run research"),"research")
+                  assert r["verification"]["status"]=="source_match"
+                  expect(page.locator("#research-result")).to_contain_text("Passage checked against primary source")
+                  page.evaluate("document.fonts.ready")
+                  page.locator("#research-result").scroll_into_view_if_needed()
+                  page.screenshot(path=OUT/"research.jpg", quality=67)
+                  page.locator("#claim").fill("")
+                  page.locator("#research-source").fill("")
+                  rows=["date,stock_close,nifty_close","2025-01-02,100,150","2025-01-03,101,152"]
+                  page.locator("#research-history").fill(chr(10).join(rows))
+                  r=post(page.get_by_role("button",name="Run research"),"research")
+                  assert r["imported_history"] and r["market"]["last_close"]==101
+                  expect(page.locator("#research-result")).to_contain_text("User-supplied CSV")
+                  page.locator("#research-history").fill(chr(10).join([rows[0],"2025-01-02,nan,150"]))
+                  page.get_by_role("button",name="Run research").click()
+                  expect(page.locator("#research-result")).to_contain_text("Check CSV row 2")
+              check("Research Desk official example, CSV chart, and invalid price",imports)
+
+              user="qasample_"+secrets.token_hex(6)
+              pwd=secrets.token_urlsafe(24)
+              def credentials():
+                  page.locator("#username").fill(user)
+                  page.locator("#password").fill(pwd)
+              def register():
+                  credentials()
+                  post(page.get_by_role("button",name="Create account"),"account/register")
+                  expect(page.locator("#account-status")).to_contain_text("Signed in as "+user)
+                  assert any(x["secure"] and x["httpOnly"] for x in c.cookies()),"No secure HttpOnly cookie"
+              check("Account creation and secure session cookie",register)
+          
+              def portfolio():
+                  save=page.get_by_role("button",name=re.compile("Check and save allocation"))
+                  pos=page.locator("#positions input").first
+                  pos.fill("10000")
+                  result=post(save,"risk")
+                  assert result["accepted"] is True
+                  expect(page.locator("#risk-result")).to_contain_text("Allocation saved.")
+                  page.locator("#risk-result").scroll_into_view_if_needed()
+                  page.screenshot(path=OUT/"paper-portfolio.jpg", quality=67)
+                  pos.fill("25000")
+                  result=post(save,"risk")
+                  assert result["accepted"] is False
+                  expect(page.locator("#risk-result")).to_contain_text("Allocation rejected.")
+                  page.reload()
+                  expect(pos).to_have_value("10000")
+              check("Paper portfolio cap and persisted accepted allocation",portfolio)
+          
+              def isolation():
+                  page.get_by_role("button",name="Sign out",exact=True).click()
+                  expect(page.locator("#account-status")).to_contain_text("Sign in to keep")
+                  other=b.new_context()
+                  try:
+                      res=other.request.get(URL+"/api/portfolio")
+                      assert res.ok and res.json() is None
+                  finally:
+                      other.close()
+                  credentials()
+                  post(page.get_by_role("button",name="Sign in",exact=True),"account/login")
+                  expect(page.locator("#account-status")).to_contain_text("Signed in as "+user)
+                  expect(page.locator("#positions input").first).to_have_value("10000")
+                  page.get_by_role("button",name="Sign out",exact=True).click()
+                  expect(page.locator("#account-status")).to_contain_text("Sign in to keep")
+              check("Sign-out, visitor isolation, and account recovery on sign-in",isolation)
+          
+              def unavailable_marks():
+                  page.locator("#mark-portfolio").click()
+                  expect(page.locator("#paper-result")).to_contain_text("Save marked targets first.")
+                  with page.expect_response(lambda r: r.url.endswith("/api/paper/rebalance") and r.request.method=="POST") as reply:
+                      page.locator("#rebalance").click()
+                  assert reply.value.status == 503
+                  expect(page.locator("#paper-result")).to_contain_text("Market data is disabled")
+              check("Marked portfolio explains the missing feed",unavailable_marks)
+
+              def ledger():
+                  expect(page.locator("#ledger-result")).to_contain_text("No stored forecasts yet.")
+                  post(page.locator("#evaluate"),"forecasts/evaluate")
+                  expect(page.locator("#ledger-result")).to_contain_text("No stored forecasts yet.")
+              check("Forecast ledger behaves correctly with no forecasts",ledger)
+          
+              def mobile():
+                  m=b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,reduced_motion="reduce")
+                  a=m.new_page(); a.goto(URL,wait_until="domcontentloaded")
+                  expect(a.locator("#status")).to_contain_text("Provider:")
+                  assert a.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                  a.screenshot(path=OUT/"mobile.jpg",quality=67)
+                  m.close()
+              check("Mobile 390 px layout and controls",mobile)
+              check("No uncaught desktop JavaScript errors",lambda: (_ for _ in ()).throw(AssertionError(errors)) if errors else None)
+              b.close()
+          for asset in sorted(OUT.glob("*.jpg")):
+              data=base64.b64encode(asset.read_bytes()).decode()
+              for i in range(0,len(data),4500):
+                  print(f"CVIMAGE {asset.name} {i} {data[i:i+4500]}",flush=True)
+          print("FAILED CHECKS:",failures,flush=True)
+          raise SystemExit(bool(failures))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-user-journey
+          path: live-qa/
