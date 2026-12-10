@@ -1,5 +1,18 @@
 # Clarivest
 
+## Live demo and screenshots
+
+[Open Clarivest](https://clarivest.onrender.com/#desk) · [Submission guide](submission/START_HERE.md) · [Technical architecture](submission/TECHNICAL_ARCHITECTURE.md)
+
+The Research Desk verifies an exact passage from the public RBI release. Stock charts can use clearly labelled, user-supplied CSV history. Live quotes, current forecast issuance and mark-to-market require a licensed market feed. The public preview has that feed disabled.
+
+| Research Desk and official evidence | Paper portfolio and virtual risk |
+| --- | --- |
+| ![Research Desk matched a real RBI release and showed the exact passage](submission/screenshots/research.jpg) | ![Paper portfolio showing an accepted virtual allocation and scenario loss](submission/screenshots/paper-portfolio.jpg) |
+
+[Desktop homepage](submission/screenshots/homepage.jpg) · [Mobile homepage](submission/screenshots/mobile.jpg) · [Brand logo](submission/logo/clarivest-logo.svg) · [Live browser test](https://github.com/XSTRANGER-7/waves-p/actions/runs/48582018410)
+
+
 The Research Desk can verify an exact sentence from a supported official filing or RBI release. Use **Try an official RBI example** and **Run research** to try this without a connected market feed.
 
 To chart closing prices you are permitted to use, paste a CSV with the header `date,stock_close,nifty_close` under **Add an official source or price history**. Use matching sessions and adjusted stock closes in INR. The chart requires at least two dates. A calibrated estimate requires several years of aligned prices and enough matching observations. Imports are labelled as user-supplied and processed for the current request. The connected market feed supplies live quotes and the forecast ledger.
